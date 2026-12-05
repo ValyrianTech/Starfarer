@@ -448,6 +448,35 @@ def get_primary_faction_id(state: GameState, system: StarSystem) -> str:
     return faction_ids[faction_idx]
 
 
+def get_available_standard_missions(
+    state: GameState, missions: list[FactionMission]
+) -> list[FactionMission]:
+    """Return the standard (non-daily) missions that can still be accepted.
+
+    Filters the generated mission pool down to the standard missions whose
+    ids are neither completed nor already accepted, matching exactly what the
+    accept path considers acceptable. Accepted-but-not-completed missions are
+    excluded too, because the accept path rejects them and listing them would
+    invite a guaranteed 400 when the client tries to accept one. Daily
+    missions are excluded entirely — they are surfaced separately from the
+    standard mission board and are not subject to the same "spent" logic here.
+
+    :param state: The current game state.
+    :type state: GameState
+    :param missions: The generated mission pool for a system/faction.
+    :type missions: list[FactionMission]
+    :returns: The standard missions that are neither completed nor accepted.
+    :rtype: list[FactionMission]
+    """
+    standard_missions = [m for m in missions if m.objective_type != "daily"]
+    completed_ids = {c.get("mission_id") for c in state.completed_missions}
+    return [
+        m
+        for m in standard_missions
+        if m.id not in completed_ids and m.id not in state.accepted_missions
+    ]
+
+
 def get_missions_summary(state: GameState, system: StarSystem | None) -> dict:
     """Summarize the missions available at a system for quick surfacing.
 
@@ -485,7 +514,7 @@ def get_missions_summary(state: GameState, system: StarSystem | None) -> dict:
 
     missions = generate_missions(state, system, faction_id)
 
-    standard = [m for m in missions if m.objective_type != "daily"]
+    standard = get_available_standard_missions(state, missions)
     daily_available = any(m.objective_type == "daily" for m in missions)
     tiers = sorted({m.tier for m in standard})
 

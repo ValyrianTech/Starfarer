@@ -80,6 +80,7 @@ from backend.missions import (
     FactionMission,
     complete_mission,
     generate_missions,
+    get_available_standard_missions,
     get_missions_summary,
     get_primary_faction_id,
 )
@@ -1870,6 +1871,13 @@ def api_missions(
     the dominant faction present, and the player's reputation with
     that faction. Higher reputation unlocks higher-tier missions.
 
+    Only standard (non-daily) missions that are neither completed nor
+    already accepted are listed, so the listing always agrees with the
+    accept endpoint: an accepted-but-not-completed mission is excluded
+    (the accept endpoint would reject re-accepting it with a 400), and
+    when every generated standard mission has been completed or accepted
+    the endpoint returns an empty ``missions`` list.
+
     :param game_id: The unique identifier of the game.
     :type game_id: str
     :returns: A dictionary with ``system_id``, ``system_name``,
@@ -1898,7 +1906,7 @@ def api_missions(
         faction = get_faction(primary_faction_id)
 
         daily_available = any(m.objective_type == "daily" for m in missions)
-        standard_missions = [m for m in missions if m.objective_type != "daily"]
+        standard_missions = get_available_standard_missions(state, missions)
 
         return {
             "system_id": current_system.id,
