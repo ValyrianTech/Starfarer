@@ -65,6 +65,12 @@ def get_upgrade_info(ship: Ship) -> list[dict]:
     Computes the current level, max level, cost for next level, and
     effect for each upgrade type.
 
+    ``current_level`` is the PURCHASE COUNT (0-based) of the upgrade, and
+    the absolute stat it feeds follows the invariant
+    ``absolute stat = initial_stat + current_level`` (scanner:
+    ``INITIAL_SCANNER`` 1 + current_level, so the maximum absolute stat is
+    5; hyperdrive: ``INITIAL_JUMP_RANGE`` 4 + current_level).
+
     ``can_upgrade`` means "below max level" (``current_level < max_level``)
     only. It does NOT reflect whether the ship can currently afford the
     upgrade. Use ``affordable`` to check affordability and
