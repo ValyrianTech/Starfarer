@@ -20,6 +20,7 @@ from backend.config import (
     EXPLORATION_VALUE_MULTIPLIER_PER_SYSTEM,
     EXPLORE_FUEL_COST,
     FIRST_DISCOVERY_BONUS_MULTIPLIER,
+    INITIAL_SCANNER,
     SCAN_FUEL_COST,
     SUB_SURFACE_CREW_COST,
     SUB_SURFACE_FUEL_COST,
@@ -321,6 +322,39 @@ class TestTradingAndUpgrades:
         state.ship.credits = 10
         ok, _msg = purchase_upgrade(state, "hyperdrive")
         assert ok is False
+
+
+class TestScannerMaxLevelRegression:
+    """Pins the scanner-level purchase-count semantics for issue #218."""
+
+    def test_scanner_max_is_four_purchases_reaching_stat_five(self) -> None:
+        assert UPGRADE_MAX_LEVELS["scanner"] == 4
+        assert UPGRADE_MAX_LEVELS["scanner"] + INITIAL_SCANNER == 5
+
+    def test_scanner_purchases_cap_at_stat_five(self) -> None:
+        state = new_game(seed=42)
+        state.ship.credits = 10_000_000
+        successful = 0
+        final_failure_msg = ""
+        for i in range(UPGRADE_MAX_LEVELS["scanner"] + 2):
+            before = state.ship.credits
+            ok, msg = purchase_upgrade(state, "scanner")
+            if ok:
+                successful += 1
+                assert state.ship.credits == before - upgrade_cost("scanner", i)
+                assert state.ship.scanner <= 5
+            else:
+                final_failure_msg = msg
+                break
+        assert successful == 4
+        assert "maximum level" in final_failure_msg
+        assert state.ship.upgrades["scanner"] == 4
+        assert state.ship.scanner == 5
+        entry = {u["id"]: u for u in get_upgrade_info(state.ship)}["scanner"]
+        assert entry["current_level"] == 4
+        assert entry["max_level"] == 4
+        assert entry["can_upgrade"] is False
+        assert entry["blocked_reason"] == "max level"
 
 
 class TestUpgradeCostReTiering:

@@ -241,7 +241,11 @@ UPGRADE_EFFECTS = {
 
 UPGRADE_MAX_LEVELS = {
     "hyperdrive": 5,
-    "scanner": 5,
+    # scanner's max is a PURCHASE COUNT of 4 because the absolute stat starts
+    # at INITIAL_SCANNER (1), so 4 purchases reach the ceiling stat of 5 (the
+    # highest tier any code path tests). The invariant for every upgrade is
+    # ``stat = initial + purchase_count``.
+    "scanner": 4,
     "cargo_hold": 4,
     "hull_plating": 3,
     "fuel_tanks": 3,
