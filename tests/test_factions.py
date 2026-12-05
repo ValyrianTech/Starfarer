@@ -3355,6 +3355,133 @@ class TestMissionSeedConsistency:
         assert new_mission_id not in set(standard_ids)
 
 
+class TestMissionsListingFiltersSpentMissions:
+    """Regression tests for issue 217: the missions listing must only show
+    standard missions that are neither completed nor already accepted."""
+
+    def test_listing_excludes_completed_mission(self) -> None:
+        resp = client.post(
+            "/api/game/new",
+            json={"seed": 42, "game_id": "listing-excludes-completed"},
+        )
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        assert len(listing["missions"]) >= 2
+        mission_id = listing["missions"][0]["id"]
+
+        resp = client.post(
+            f"/api/game/{game_id}/missions/{mission_id}/accept",
+            json={"mission_id": mission_id},
+        )
+        assert resp.status_code == 200
+        resp = client.post(
+            f"/api/game/{game_id}/missions/{mission_id}/complete",
+            json={"mission_id": mission_id},
+        )
+        assert resp.status_code == 200
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        listed_ids = [m["id"] for m in listing["missions"]]
+        assert mission_id not in listed_ids
+
+        full_state = client.get(f"/api/game/{game_id}").json()
+        missions_available = full_state["missions_available"]
+        assert missions_available["count"] == len(listed_ids)
+        assert missions_available["available"] == (len(listed_ids) > 0)
+
+        assert listed_ids, "expected at least one remaining mission"
+        next_id = listed_ids[0]
+        resp = client.post(
+            f"/api/game/{game_id}/missions/{next_id}/accept",
+            json={"mission_id": next_id},
+        )
+        assert resp.status_code == 200
+        assert "Mission already completed" not in resp.text
+
+    def test_listing_empty_when_all_standard_completed(self) -> None:
+        resp = client.post(
+            "/api/game/new",
+            json={"seed": 42, "game_id": "listing-empty-all-completed"},
+        )
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        faction_id = listing["faction_id"]
+        assert len(listing["missions"]) >= 1
+
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        for mission in listing["missions"]:
+            state.completed_missions.append({
+                "mission_id": mission["id"],
+                "faction_id": faction_id,
+                "title": "Exhausted",
+                "tier": 1,
+            })
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        assert listing["missions"] == []
+
+        full_state = client.get(f"/api/game/{game_id}").json()
+        missions_available = full_state["missions_available"]
+        assert missions_available["available"] is False
+        assert missions_available["count"] == 0
+        assert missions_available["tiers"] == []
+        assert missions_available["highest_tier"] == 0
+        assert missions_available["daily_available"] is True
+
+    def test_listing_excludes_accepted_mission(self) -> None:
+        resp = client.post(
+            "/api/game/new",
+            json={"seed": 42, "game_id": "listing-excludes-accepted"},
+        )
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        assert len(listing["missions"]) >= 2
+        mission_id = listing["missions"][0]["id"]
+
+        resp = client.post(
+            f"/api/game/{game_id}/missions/{mission_id}/accept",
+            json={"mission_id": mission_id},
+        )
+        assert resp.status_code == 200
+
+        listing = client.get(f"/api/game/{game_id}/missions").json()
+        listed_ids = [m["id"] for m in listing["missions"]]
+        assert mission_id not in listed_ids
+
+
 class TestDailyMissionCycleScoping:
     """Daily mission ids are scoped per cycle so completion state doesn't leak."""
 
