@@ -366,6 +366,8 @@ Content-Type: application/json
 | Jump Range | 4 LY | ∞ | Max light-years per jump. Upgradable. |
 | Scanner | 1 | 5 | Detection range. Upgradable. |
 
+> **Note:** The Scanner stat starts at 1 and is upgraded in **4 purchases** to reach its ceiling of 5 (the upgrade counter is 0-based, so it counts 0..4).
+
 ### 4.2 Critical Thresholds
 
 - **Fuel < 10:** Cannot jump to most systems. Find a station to refuel.
@@ -582,6 +584,16 @@ Content-Type: application/json
 | `hull_plating` | +20 max hull | 350 | 3 |
 | `fuel_tanks` | +20 max fuel | 200 | 3 |
 | `life_support` | -1 morale decay per jump | 300 | 3 |
+
+> **Note on levels:** For upgrades whose level corresponds to a ship stat,
+> `current_level` is a 0-based **purchase count**, and the absolute stat is
+> `initial + current_level`. Specifically, the `scanner` starts at stat 1, so
+> it takes **4 purchases** to reach the ceiling stat of 5 (the scanner reports
+> `current_level` 0..4 and `max_level` 4 in the upgrades endpoint), while the
+> `hyperdrive` starts at jump range 4, so its `current_level` counts purchases
+> up to 5 (stat 9). When `current_level == max_level`, the upgrades endpoint
+> reports `can_upgrade: false` and `blocked_reason: "max level"` — there is no
+> extra level to buy once `ship.scanner` is 5.
 
 Cost scales: `base_cost * (current_level + 1)`, except `hyperdrive`, which uses
 a steeper per-level schedule: `250, 400, 700, 1100, 1700` (cost to advance from
