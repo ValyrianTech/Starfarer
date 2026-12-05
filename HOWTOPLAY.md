@@ -780,7 +780,7 @@ Each trading station offers one free "Daily Opportunity" mission per day cycle (
 ```http
 GET /api/game/{game_id}/missions
 ```
-Returns available standard missions, the daily mission (if available), and the dominant faction.
+Returns available standard missions (excluding both completed and already-accepted standard missions, so the listing always agrees with the accept endpoint), the daily mission (if available), and the dominant faction. When every generated standard mission has been completed or accepted, the standard missions list is empty.
 
 2. **Accept a mission** (costs are NOT deducted until the mission is completed):
 ```http
@@ -799,7 +799,7 @@ Content-Type: application/json
 { "mission_id": "mission_sys_0000_12345" }
 ```
 
-Missions cannot be accepted twice and must be accepted before completing. Completed missions are tracked and cannot be repeated. Mission ids are stable: the id returned by the listing endpoint can be used directly with the accept and complete endpoints, and listings stay consistent even after you complete a mission for the same faction.
+Missions cannot be accepted twice and must be accepted before completing. Completed missions are tracked and cannot be repeated. Mission ids are stable: the id returned by the listing endpoint can be used directly with the accept and complete endpoints, and listings stay consistent even after you complete a mission for the same faction. Accepted-but-not-completed missions are likewise excluded from the listing, so the listing never offers a mission the accept endpoint would reject with HTTP 400.
 
 ##### Faction Mission Accept Endpoint
 
@@ -962,7 +962,7 @@ All endpoints that access a specific game (mutating and read-only GET) accept th
 | GET | `/api/game/{id}/factions` | List all factions |
 | GET | `/api/game/{id}/faction/{fid}` | Single faction detail |
 | POST | `/api/game/{id}/faction/{fid}/mission` | Accept a tiered faction mission (costs deducted and rewards awarded on completion) |
-| GET | `/api/game/{id}/missions` | List available missions at station |
+| GET | `/api/game/{id}/missions` | List standard missions that are neither completed nor already accepted (plus the daily mission separately), so the listing agrees with the accept endpoint |
 | POST | `/api/game/{id}/missions/{mid}/accept` | Accept a mission (costs deducted on completion) |
 | POST | `/api/game/{id}/missions/{mid}/complete` | Complete accepted mission (claims rewards) |
 | POST | `/api/game/{id}/save` | Save game |
