@@ -21,6 +21,7 @@ from backend.config import (
     EXPLORE_FUEL_COST,
     FIRST_DISCOVERY_BONUS_MULTIPLIER,
     INITIAL_SCANNER,
+    MAX_EXPLORATION,
     SCAN_FUEL_COST,
     SUB_SURFACE_CREW_COST,
     SUB_SURFACE_FUEL_COST,
@@ -56,6 +57,7 @@ from backend.game.engine import (
     perform_salvage,
     perform_scan,
     perform_sub_surface_exploration,
+    settle_body_exploration,
     sub_surface_blocker,
 )
 from backend.game.manager import (
@@ -8183,3 +8185,76 @@ class TestJumpRangeBoundary:
             if not expected_ok:
                 assert msg == "Distance 8.1 LY exceeds jump range 8."
                 assert format_distance_ly(entry["distance_ly"]) in msg
+
+
+class TestExplorationBudgetInvariant:
+    """Regression tests for the exploration budget invariant (#219)."""
+
+    def _make_budget_state(self) -> tuple[GameState, Body]:
+        state = new_game(seed=42)
+        system = state.get_current_system()
+        assert system is not None
+        body = Body(
+            id="b_budget",
+            name="Budget",
+            body_type="planet",
+            biome="desert",
+            size=5,
+            distance_from_star=0.5,
+            poi_count=100,
+            initial_poi_count=100,
+        )
+        system.bodies = [body]
+        land_on_body(state, body.id)
+        state.ship.fuel = 100000
+        return state, body
+
+    def test_settle_body_exploration_zeroes_remaining_pois(self) -> None:
+        body = Body(id="b_settle", name="S", body_type="planet", size=1, distance_from_star=0.5, poi_count=4, exploration_count=MAX_EXPLORATION)
+        settle_body_exploration(body)
+        assert body.poi_count == 0
+        settle_body_exploration(body)
+        assert body.poi_count == 0
+
+    def test_settle_body_exploration_noop_below_budget(self) -> None:
+        body = Body(id="b_noop", name="N", body_type="planet", size=1, distance_from_star=0.5, poi_count=4, exploration_count=0)
+        settle_body_exploration(body)
+        assert body.poi_count == 4
+
+    def test_settle_body_exploration_noop_when_already_zero(self) -> None:
+        body = Body(id="b_zero", name="Z", body_type="planet", size=1, distance_from_star=0.5, poi_count=0, exploration_count=MAX_EXPLORATION)
+        settle_body_exploration(body)
+        assert body.poi_count == 0
+
+    def test_three_explores_settle_remaining_pois(self) -> None:
+        state, body = self._make_budget_state()
+        for _ in range(MAX_EXPLORATION):
+            state.ship.fuel = 100000
+            explore_surface(state)
+        assert body.exploration_count == MAX_EXPLORATION
+        assert body.poi_count == 0
+        assert body.to_dict()["explorable"] is False
+        assert body.to_dict()["poi_count"] == 0
+        state.ship.fuel = 100000
+        ok, msg, discoveries = explore_surface(state)
+        assert ok is False
+        assert discoveries == []
+
+    def test_explore_zero_finds_settles_when_budget_exhausted(self) -> None:
+        state, body = self._make_budget_state()
+        with patch("random.Random.randint", return_value=1):
+            for _ in range(MAX_EXPLORATION):
+                state.ship.fuel = 100000
+                explore_surface(state)
+        assert body.poi_count == 0
+        assert body.to_dict()["explorable"] is False
+
+    def test_explorable_false_implies_zero_poi_after_pipeline(self) -> None:
+        state, body = self._make_budget_state()
+        for _ in range(MAX_EXPLORATION):
+            state.ship.fuel = 100000
+            explore_surface(state)
+        d = body.to_dict()
+        assert d["explorable"] == (d["poi_count"] > 0 and d["exploration_count"] < MAX_EXPLORATION)
+        if d["explorable"] is False:
+            assert d["poi_count"] == 0

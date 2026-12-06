@@ -264,6 +264,13 @@ MAX_JUMP_DISTANCE = MAX_JUMP_RANGE * 10
 ATMOSPHERIC_SCAN_FUEL_COST = 1
 SUB_SURFACE_FUEL_COST = 3
 SUB_SURFACE_CREW_COST = 1
+
+# Maximum number of surface explore attempts per body. This is the exploration
+# budget and the single source of truth for the 3-visit cap: once a body's
+# exploration_count reaches this value it is no longer explorable and any
+# remaining POIs are settled to zero so ``explorable`` and ``poi_count`` agree.
+MAX_EXPLORATION = 3
+
 MOTHERLODE_CHANCE = 0.08
 MOTHERLODE_VALUE_MULTIPLIER = (3, 5)
 
