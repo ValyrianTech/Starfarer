@@ -8283,3 +8283,31 @@ class TestExplorationBudgetInvariant:
         data = get_scanner_tier_data(state, system)
         assert len(data["value_estimation"]) == 1
         assert data["value_estimation"][0]["poi_count"] == 0
+
+    def test_explore_surface_budget_guard_reached_when_pois_remain(self) -> None:
+        """Re-exploring a body whose budget is exhausted but POIs remain hits the
+        ``exploration_count >= MAX_EXPLORATION`` guard and returns the
+        "fully explored" message.
+
+        In normal play ``settle_body_exploration`` zeroes ``poi_count`` as soon
+        as the budget is exhausted, so the earlier ``poi_count == 0`` check in
+        ``explore_surface`` fires first and the user sees the "No points of
+        interest remain" message instead. This test pins the *other* branch (the
+        defensive budget guard) directly, by constructing a mid-state body that
+        still has POIs while its budget is exhausted, so that guard cannot be
+        silently removed or reordered.
+        """
+        state, body = self._make_budget_state()
+        # Exhaust the exploration budget while leaving POIs in place (simulating
+        # a mid-state that settlement has not yet zeroed).
+        body.exploration_count = MAX_EXPLORATION
+        body.poi_count = 5
+        fuel_before = state.ship.fuel
+
+        ok, msg, discoveries = explore_surface(state)
+
+        assert ok is False
+        assert msg == "This body has been fully explored."
+        assert discoveries == []
+        # The guard returns before charging fuel.
+        assert state.ship.fuel == fuel_before
