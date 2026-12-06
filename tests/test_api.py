@@ -5953,18 +5953,34 @@ class TestApiExploreValidation:
         assert "No points of interest" in resp.json()["detail"]
 
     def test_explore_fully_explored(self) -> None:
+        """Re-exploring a SETTLED body is rejected with the pinned message.
+
+        A body becomes "settled" once its exploration budget is exhausted:
+        ``settle_body_exploration`` zeroes the remaining ``poi_count`` so a
+        settled body has BOTH ``poi_count == 0`` AND
+        ``exploration_count >= MAX_EXPLORATION``. Because ``explore_surface``
+        checks ``poi_count == 0`` before the ``exploration_count`` budget, the
+        player-facing message for a settled body is the POI message, not the
+        "fully explored" budget message. This pins that exact wording so the
+        check ordering cannot silently regress it.
+        """
+        from backend.config import MAX_EXPLORATION
+
         resp = client.post("/api/game/new", json={"seed": 42})
         game_id = resp.json()["game_id"]
         state = self._landed_planet_state(game_id)
         system = state.get_current_system()
         for body in system.bodies:
             if body.id == state.ship.current_body_id:
-                body.exploration_count = 3
+                # Model the real settled-body state produced by
+                # settle_body_exploration: budget exhausted AND POIs zeroed.
+                body.exploration_count = MAX_EXPLORATION
+                body.poi_count = 0
                 break
         GAME_STORE[game_id] = state
         resp = client.post(f"/api/game/{game_id}/explore")
         assert resp.status_code == 400
-        assert "fully explored" in resp.json()["detail"]
+        assert resp.json()["detail"] == "No points of interest remain on this body."
 
     def test_explore_success(self) -> None:
         resp = client.post("/api/game/new", json={"seed": 42})
