@@ -8258,3 +8258,28 @@ class TestExplorationBudgetInvariant:
         assert d["explorable"] == (d["poi_count"] > 0 and d["exploration_count"] < MAX_EXPLORATION)
         if d["explorable"] is False:
             assert d["poi_count"] == 0
+
+    def test_from_dict_settles_stale_poi_count(self) -> None:
+        """from_dict should zero a stale poi_count on a fully-explored body."""
+        body_dict = {
+            "id": "legacy_b",
+            "name": "Legacy World",
+            "body_type": "planet",
+            "size": 3,
+            "distance_from_star": 1.0,
+            "poi_count": 5,
+            "exploration_count": MAX_EXPLORATION,
+        }
+        loaded_body = Body.from_dict(body_dict)
+        assert loaded_body.poi_count == 0
+
+        state = new_game(seed=42)
+        state.ship.scanner = 3
+        system = StarSystem(
+            id="sys_legacy", name="Legacy", x=0.0, y=0.0,
+            star_type="G", star_color="#ffffff", phenomenon="none",
+            phenomenon_desc="", bodies=[loaded_body],
+        )
+        data = get_scanner_tier_data(state, system)
+        assert len(data["value_estimation"]) == 1
+        assert data["value_estimation"][0]["poi_count"] == 0

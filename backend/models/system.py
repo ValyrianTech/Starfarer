@@ -84,12 +84,17 @@ class Body:
     def from_dict(cls, d: dict) -> "Body":
         """Deserialize a body from a dictionary.
 
+        Legacy saves may carry a stale ``poi_count`` alongside an
+        exhausted exploration budget, so the exploration budget invariant
+        (``poi_count == 0`` once ``exploration_count >= MAX_EXPLORATION``)
+        is re-applied on load by zeroing ``poi_count`` in that case.
+
         :param d: The dictionary containing body data.
         :type d: dict
         :returns: A new Body instance.
         :rtype: Body
         """
-        return cls(
+        body = cls(
             id=d["id"],
             name=d["name"],
             body_type=d["body_type"],
@@ -104,6 +109,9 @@ class Body:
             sub_surface_explored=d.get("sub_surface_explored", False),
             atmospheric_scan_count=d.get("atmospheric_scan_count", 0),
         )
+        if body.exploration_count >= MAX_EXPLORATION and body.poi_count > 0:
+            body.poi_count = 0
+        return body
 
 
 @dataclass
