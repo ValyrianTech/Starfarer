@@ -21,6 +21,7 @@ from backend.config import (
     EXPLORE_FUEL_COST,
     FIRST_DISCOVERY_BONUS_MULTIPLIER,
     JUMP_FUEL_COST_PER_LY,
+    MAX_EXPLORATION,
     MORALE_DECAY_PER_JUMP,
     MOTHERLODE_CHANCE,
     MOTHERLODE_VALUE_MULTIPLIER,
@@ -323,6 +324,24 @@ def _body_has_anomaly(state: GameState, system: StarSystem, body: Body) -> bool:
     return body.poi_count >= 3
 
 
+def settle_body_exploration(body: Body) -> None:
+    """Zero out stranded POIs once a body's exploration budget is exhausted.
+
+    This is the finalisation step that keeps the exploration budget
+    (``MAX_EXPLORATION``) as the single source of truth: once
+    ``exploration_count`` reaches ``MAX_EXPLORATION`` the body can never be
+    explored again, so any remaining ``poi_count`` is zeroed to guarantee the
+    invariant ``explorable == (poi_count > 0 and exploration_count <
+    MAX_EXPLORATION)`` and, for any body with ``explorable == False``,
+    ``poi_count == 0``.
+
+    Idempotent and safe to call on any :class:`Body`; it only mutates
+    ``poi_count`` when the budget is exhausted and POIs remain.
+    """
+    if body.exploration_count >= MAX_EXPLORATION and body.poi_count > 0:
+        body.poi_count = 0
+
+
 def get_scanner_tier_data(state: GameState, system: StarSystem) -> dict:
     """Build scanner-tier-gated structured data for a scanned system.
 
@@ -601,7 +620,7 @@ def explore_surface(state: GameState) -> tuple[bool, str, list[Discovery]]:
     discoveries = []
 
     # Diminishing returns based on exploration count
-    if body.exploration_count >= 3:
+    if body.exploration_count >= MAX_EXPLORATION:
         return False, "This body has been fully explored.", []
 
     pre_increment_count = body.exploration_count
@@ -639,6 +658,7 @@ def explore_surface(state: GameState) -> tuple[bool, str, list[Discovery]]:
 
     if num_finds == 0:
         state.add_log("exploration", f"Explored {body.name}. Found nothing of interest.", category="exploration", title="Surface Exploration", system=system.name, body=body.name, fuel_change=-EXPLORE_FUEL_COST)
+        settle_body_exploration(body)
         return True, f"Explored {body.name}. Found nothing of interest.", []
 
     lore_frag = get_fragment_for_body(system.id, body.id, state.lore_fragments)
@@ -666,6 +686,7 @@ def explore_surface(state: GameState) -> tuple[bool, str, list[Discovery]]:
     if body.biome:
         state.record_biome_visit(body.biome)
 
+    settle_body_exploration(body)
     return True, f"Explored {body.name}. Found {len(accepted)} points of interest.", accepted
 
 

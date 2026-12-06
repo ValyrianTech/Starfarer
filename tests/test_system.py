@@ -3,6 +3,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from backend.config import MAX_EXPLORATION
 from backend.models.system import Body, StarSystem, validate_system_type
 
 
@@ -189,3 +190,39 @@ class TestStarSystem:
         d = system.to_dict()
         restored = StarSystem.from_dict(d)
         assert restored == system
+
+
+class TestBodyExplorableInvariant:
+    """Regression tests for the body explorable/poi_count invariant (#219)."""
+
+    def test_explorable_matches_invariant(self) -> None:
+        for poi in (0, 1, 4):
+            for cnt in (0, 1, MAX_EXPLORATION - 1, MAX_EXPLORATION, MAX_EXPLORATION + 1):
+                body = _make_body(poi_count=poi, exploration_count=cnt)
+                d = body.to_dict()
+                assert d["explorable"] == (
+                    d["poi_count"] > 0 and d["exploration_count"] < MAX_EXPLORATION
+                )
+
+    def test_not_explorable_implies_zero_poi(self) -> None:
+        bodies = []
+        for poi in (0, 1, 4):
+            for cnt in (0, 1, MAX_EXPLORATION - 1, MAX_EXPLORATION, MAX_EXPLORATION + 1):
+                bodies.append(_make_body(poi_count=poi, exploration_count=cnt))
+        bodies.append(_make_body(poi_count=5, exploration_count=MAX_EXPLORATION))
+        for body in bodies:
+            d = body.to_dict()
+            if d["explorable"] is False:
+                assert d["poi_count"] == 0
+
+    def test_settled_poi_count_reported_when_exhausted(self) -> None:
+        body = _make_body(poi_count=4, exploration_count=MAX_EXPLORATION)
+        d = body.to_dict()
+        assert d["poi_count"] == 0
+        assert d["explorable"] is False
+
+    def test_explorable_true_requires_positive_settled_poi(self) -> None:
+        body = _make_body(poi_count=2, exploration_count=MAX_EXPLORATION - 1)
+        d = body.to_dict()
+        assert d["explorable"] is True
+        assert d["poi_count"] == 2

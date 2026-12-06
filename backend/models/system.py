@@ -8,6 +8,8 @@ within the procedurally generated galaxy.
 
 from dataclasses import dataclass, field
 
+from backend.config import MAX_EXPLORATION
+
 VALID_SYSTEM_TYPES = frozenset({
     "civilized",
     "agricultural",
@@ -69,13 +71,13 @@ class Body:
             "size": self.size,
             "distance_from_star": self.distance_from_star,
             "description": self.description,
-            "poi_count": self.poi_count,
+            "poi_count": 0 if self.exploration_count >= MAX_EXPLORATION else self.poi_count,
             "initial_poi_count": self.initial_poi_count,
             "explored": self.explored,
             "exploration_count": self.exploration_count,
             "sub_surface_explored": self.sub_surface_explored,
             "atmospheric_scan_count": self.atmospheric_scan_count,
-            "explorable": self.poi_count > 0 and self.exploration_count < 3,
+            "explorable": self.poi_count > 0 and self.exploration_count < MAX_EXPLORATION,
         }
 
     @classmethod
