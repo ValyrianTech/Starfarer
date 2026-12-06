@@ -152,7 +152,8 @@ Each step has a corresponding API endpoint for AI play.
 - First exploration: full yield
 - Second exploration: half the normal number of finds (rounded up, minimum 1)
 - Third exploration: quarter the normal number of finds (rounded up, minimum 1)
-- After 3 explorations, surface exploration returns empty
+- After 3 explorations, surface exploration returns empty (the budget is the `MAX_EXPLORATION` constant, currently 3)
+- When the budget is exhausted, any remaining points of interest are settled to zero (`settle_body_exploration` in `backend/game/engine.py`), so `poi_count` reads 0 and `explorable` is false consistently across system detail, scanner-tier data, and explore responses; the invariant `explorable == (poi_count > 0 and exploration_count < MAX_EXPLORATION)` always holds
 
 ### 3.4 Events System
 
