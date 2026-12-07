@@ -199,6 +199,10 @@ def donate_lore(
     players to read.
 
     The player must have discovered the lore fragment before donating.
+    Any lore-linked discoveries in the player's cargo whose
+    ``lore_fragment_id`` matches the donated fragment are removed from
+    cargo (they are the physical counterpart of the donated lore and
+    would otherwise be stranded forever).
 
     :param game_state: The current game state.
     :type game_state: GameState
@@ -227,11 +231,21 @@ def donate_lore(
     )
     save_crossroads_lore(lore)
     fragment.donated = True
+
+    linked_discoveries = [d for d in game_state.discoveries if d.lore_fragment_id == fragment_id]
+    removed_count = len(linked_discoveries)
+    if removed_count:
+        removed_ids = {d.id for d in linked_discoveries}
+        game_state.discoveries = [d for d in game_state.discoveries if d.id not in removed_ids]
+        game_state.sync_cargo()
+
+    log_kwargs: dict = {"category": "multiplayer", "title": "Lore Donated"}
+    if removed_count:
+        log_kwargs["cargo_change"] = -removed_count
     game_state.add_log(
         "multiplayer",
         f"Donated lore fragment '{fragment.title}' to the Crossroads.",
-        category="multiplayer",
-        title="Lore Donated",
+        **log_kwargs,
     )
     return {"success": True, "donation": lore.to_dict()}
 
