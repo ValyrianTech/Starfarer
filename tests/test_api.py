@@ -3179,6 +3179,74 @@ class TestAPICargo:
         assert len(non_sellable_items) == 1
         assert non_sellable_items[0]["id"] == "non-sellable-disc-1"
 
+    def test_cargo_and_discoveries_include_lore_linked_flag(self) -> None:
+        """cargo items and discoveries should expose a lore_linked flag."""
+        from backend.models.discovery import Discovery
+        resp = client.post("/api/game/new", json={"seed": 42, "game_id": "cargo-lore-linked"})
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE[game_id]
+        current_sys = state.get_current_system()
+        state.discoveries.append(
+            Discovery(id="plain-disc", category="mineral", name="Iron Ore",
+                      description="Common ore", value=50, system_id=current_sys.id)
+        )
+        state.discoveries.append(
+            Discovery(id="lore-disc", category="artifact", name="Ancient Relic",
+                      description="Linked to lore", value=0, system_id=current_sys.id,
+                      lore_fragment_id="lore_architects_1")
+        )
+        state.sync_cargo()
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        resp = client.get(f"/api/game/{game_id}/cargo")
+        assert resp.status_code == 200
+        cargo_by_id = {d["id"]: d for d in resp.json()["cargo_items"]}
+        assert cargo_by_id["plain-disc"]["lore_linked"] is False
+        assert cargo_by_id["lore-disc"]["lore_linked"] is True
+
+        resp = client.get(f"/api/game/{game_id}")
+        assert resp.status_code == 200
+        disc_by_id = {d["id"]: d for d in resp.json()["discoveries"]}
+        assert disc_by_id["plain-disc"]["lore_linked"] is False
+        assert disc_by_id["lore-disc"]["lore_linked"] is True
+
+    def test_donate_lore_removes_linked_discovery_via_api(self) -> None:
+        """Donating lore via the API removes the linked discovery from cargo."""
+        from backend.models.discovery import Discovery, LoreFragment
+        resp = client.post("/api/game/new", json={"seed": 42, "shared_universe": True, "game_id": "cargo-donate-lore"})
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE[game_id]
+        current_sys = state.get_current_system()
+        disc = Discovery(id="lore-linked-disc", category="artifact", name="Ancient Relic",
+                         description="Linked to lore", value=0, system_id=current_sys.id,
+                         lore_fragment_id="lore_architects_1")
+        state.discoveries.append(disc)
+        state.sync_cargo()
+        lf = LoreFragment(id="lore_architects_1", arc="architects", title="Test Lore",
+                          text="This is a test lore fragment.", discovered=True, fragment_number=1)
+        state.lore_fragments.append(lf)
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        resp = client.get(f"/api/game/{game_id}/cargo")
+        assert resp.status_code == 200
+        assert resp.json()["cargo"] == 1
+        assert len(resp.json()["cargo_items"]) == 1
+
+        resp = client.post(
+            "/api/crossroads/donate-lore",
+            json={"game_id": game_id, "fragment_id": "lore_architects_1"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+
+        resp = client.get(f"/api/game/{game_id}/cargo")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["cargo"] == 0
+        assert len(data["cargo_items"]) == data["cargo"]
+
     def test_cargo_capacity_in_ship_dict(self) -> None:
         """cargo_capacity should be at top level, not in ship dict."""
         resp = client.post("/api/game/new", json={"seed": 42})
