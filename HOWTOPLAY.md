@@ -685,7 +685,7 @@ GET /api/game/{game_id}/cargo?sort=value&order=desc
 Returns a detailed breakdown of your cargo hold, including:
 - `cargo` — **int**, the number of items currently carried (NOT a list)
 - `cargo_capacity` — int, maximum cargo capacity
-- `cargo_items` — list of cargo entries, each with `id`, `name`, `category`, `value`, `description`, and `sellable` (lore-linked items are marked `sellable: false`)
+- `cargo_items` — list of cargo entries, each with `id`, `name`, `category`, `value`, `description`, `sellable` (lore-linked items are marked `sellable: false`), and `lore_linked` (a boolean, `true` when the discovery is linked to a lore fragment — the inverse of `sellable`)
 - `count` — int alias of `cargo` (same value; a clearly-named count)
 - `max_cargo` — int alias of `cargo_capacity` (same value)
 - `total_value` — sum of all cargo item credit values
@@ -717,7 +717,7 @@ Discovered fragments include `discovery_location` (system - body), `discovery_da
 
 Lore fragments are found during exploration when you land on the right body. Hints from the lore viewer guide you toward their locations.
 
-**Donation semantics:** Donating a lore fragment to the Crossroads (`POST /api/crossroads/donate-lore`) marks it as `donated` rather than deleting it from your collection. The fragment remains visible in your lore collection with a `donated` status (and a `donated` field in the fragment entry), so collection totals stay stable; donated fragments are excluded from the `collected` count, and a fragment that has already been donated cannot be donated again. Claiming a fragment (`POST /api/crossroads/claim-lore/{donation_id}`) resets its `donated` flag to `false`. Lore-linked discoveries cannot be donated via `POST /api/crossroads/donate-item` — they are excluded from item donation and must be donated via `POST /api/crossroads/donate-lore`.
+**Donation semantics:** Donating a lore fragment to the Crossroads (`POST /api/crossroads/donate-lore`) marks it as `donated` rather than deleting it from your collection. The fragment remains visible in your lore collection with a `donated` status (and a `donated` field in the fragment entry), so collection totals stay stable; donated fragments are excluded from the `collected` count, and a fragment that has already been donated cannot be donated again. Claiming a fragment (`POST /api/crossroads/claim-lore/{donation_id}`) resets its `donated` flag to `false`. Lore-linked discoveries cannot be donated via `POST /api/crossroads/donate-item` — they are excluded from item donation and must be donated via `POST /api/crossroads/donate-lore`. Donating a lore fragment also removes any lore-linked discoveries in your cargo whose `lore_fragment_id` matches the donated fragment, since those physical counterparts cannot be sold or donated as items and would otherwise be stranded forever. Each cargo item also carries a `lore_linked` boolean (`true` when the discovery is linked to a lore fragment — the inverse of `sellable`).
 
 ### Biome Discovery Codex
 

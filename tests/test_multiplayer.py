@@ -1727,6 +1727,73 @@ class TestMultiplayerCrossroads:
         assert loaded_lf.discovered is True
         GAME_STORE.pop(state.id, None)
 
+    def test_donate_lore_removes_linked_discovery_from_cargo(self) -> None:
+        state = new_game(42, "LoreDonor", shared_universe=True)
+        GAME_STORE[state.id] = state
+        disc = _make_discovery("Architect Relic")
+        disc.lore_fragment_id = "lore_architects_1"
+        state.discoveries.append(disc)
+        state.sync_cargo()
+        lf = _make_lore_fragment("lore_architects_1", discovered=True)
+        state.lore_fragments.append(lf)
+
+        result = donate_lore(state, "lore_architects_1")
+        assert result["success"] is True
+        assert all(d.lore_fragment_id != "lore_architects_1" for d in state.discoveries)
+        assert disc not in state.discoveries
+        assert state.ship.cargo == len(state.discoveries)
+        assert state.log_entries[-1]["cargo_change"] == -1
+        GAME_STORE.pop(state.id, None)
+
+    def test_donate_lore_removes_all_matching_discoveries(self) -> None:
+        state = new_game(42, "LoreDonor", shared_universe=True)
+        GAME_STORE[state.id] = state
+        disc1 = _make_discovery("Architect Relic A")
+        disc1.lore_fragment_id = "lore_architects_1"
+        disc2 = _make_discovery("Architect Relic B")
+        disc2.lore_fragment_id = "lore_architects_1"
+        state.discoveries.extend([disc1, disc2])
+        state.sync_cargo()
+        lf = _make_lore_fragment("lore_architects_1", discovered=True)
+        state.lore_fragments.append(lf)
+
+        result = donate_lore(state, "lore_architects_1")
+        assert result["success"] is True
+        assert all(d.lore_fragment_id != "lore_architects_1" for d in state.discoveries)
+        assert state.ship.cargo == len(state.discoveries) == 0
+        assert state.log_entries[-1]["cargo_change"] == -2
+        GAME_STORE.pop(state.id, None)
+
+    def test_donate_lore_no_linked_discovery_leaves_cargo(self) -> None:
+        state = new_game(42, "LoreDonor", shared_universe=True)
+        GAME_STORE[state.id] = state
+        plain = _make_discovery("Plain Artifact")
+        state.discoveries.append(plain)
+        state.sync_cargo()
+        lf = _make_lore_fragment("lore_architects_1", discovered=True)
+        state.lore_fragments.append(lf)
+
+        result = donate_lore(state, "lore_architects_1")
+        assert result["success"] is True
+        assert len(state.discoveries) == 1
+        assert state.ship.cargo == 1
+        assert "cargo_change" not in state.log_entries[-1]
+        GAME_STORE.pop(state.id, None)
+
+    def test_donate_lore_maintains_cargo_invariant(self) -> None:
+        state = new_game(42, "LoreDonor", shared_universe=True)
+        GAME_STORE[state.id] = state
+        disc = _make_discovery("Architect Relic")
+        disc.lore_fragment_id = "lore_architects_1"
+        state.discoveries.append(disc)
+        state.sync_cargo()
+        lf = _make_lore_fragment("lore_architects_1", discovered=True)
+        state.lore_fragments.append(lf)
+
+        donate_lore(state, "lore_architects_1")
+        assert len(state.discoveries) == state.ship.cargo
+        GAME_STORE.pop(state.id, None)
+
     def test_post_message_success(self) -> None:
         state = new_game(42, "Poster", shared_universe=True)
         GAME_STORE[state.id] = state

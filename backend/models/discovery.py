@@ -110,6 +110,7 @@ class Discovery:
             "system_id": self.system_id,
             "body_id": self.body_id,
             "sellable": self.lore_fragment_id is None,
+            "lore_linked": self.lore_fragment_id is not None,
         }
 
     def to_cargo_dict(self) -> dict:
@@ -117,7 +118,9 @@ class Discovery:
 
         Returns a subset of fields relevant for cargo display,
         including a ``sellable`` flag that is ``True`` when the
-        discovery is not linked to a lore fragment.
+        discovery is not linked to a lore fragment, and a
+        ``lore_linked`` flag that is ``True`` when the discovery is
+        linked to a lore fragment.
 
         :returns: A dictionary with cargo item fields.
         :rtype: dict
@@ -129,6 +132,7 @@ class Discovery:
             "value": self.value,
             "description": self.description,
             "sellable": self.lore_fragment_id is None,
+            "lore_linked": self.lore_fragment_id is not None,
         }
 
     @classmethod

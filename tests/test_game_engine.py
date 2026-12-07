@@ -8236,7 +8236,7 @@ class TestExplorationBudgetInvariant:
         assert body.to_dict()["explorable"] is False
         assert body.to_dict()["poi_count"] == 0
         state.ship.fuel = 100000
-        ok, msg, discoveries = explore_surface(state)
+        ok, _msg, discoveries = explore_surface(state)
         assert ok is False
         assert discoveries == []
 
