@@ -148,7 +148,7 @@ INITIAL_CARGO = 0
 INITIAL_CREW = 4
 INITIAL_MORALE = 80
 INITIAL_CREDITS = 1000
-INITIAL_JUMP_RANGE = 4
+INITIAL_JUMP_RANGE = 6
 INITIAL_SCANNER = 1
 MAX_CARGO = 50
 MAX_SAVES_PER_GAME = 10
@@ -252,8 +252,8 @@ UPGRADE_MAX_LEVELS = {
     "life_support": 3,
 }
 
-# Maximum reachable jump in light-years (initial 4 + hyperdrive max level
-# 5 = 9). Used to guarantee the whole galaxy is reachable from any
+# Maximum reachable jump in light-years (initial 6 + hyperdrive max level
+# 5 = 11). Used to guarantee the whole galaxy is reachable from any
 # starting system via a chain of jumps each within this range.
 MAX_JUMP_RANGE = INITIAL_JUMP_RANGE + UPGRADE_MAX_LEVELS["hyperdrive"]
 
