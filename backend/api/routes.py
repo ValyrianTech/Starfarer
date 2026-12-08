@@ -85,7 +85,7 @@ from backend.missions import (
     get_primary_faction_id,
 )
 from backend.models.faction import get_faction
-from backend.models.game_state import GameState, is_lore_fragment_collected
+from backend.models.game_state import GameState, count_collected_lore_fragments
 from backend.multiplayer.ripples import create_ripple
 from backend.utils import deterministic_hash, seeded_random
 from backend.version import HOWTOPLAY_PATH, resolve_commit_sha
@@ -1332,6 +1332,7 @@ def api_lore(
                 "total": 0,
             }
 
+        arc_fragments: dict[str, list] = {}
         for lore in state.lore_fragments:
             arc = lore.arc
             if arc in arcs:
@@ -1363,8 +1364,10 @@ def api_lore(
 
                 arcs[arc]["fragments"].append(frag_dict)
                 arcs[arc]["total"] += 1
-                if is_lore_fragment_collected(lore):
-                    arcs[arc]["collected"] += 1
+                arc_fragments.setdefault(arc, []).append(lore)
+
+        for arc_id, fragments in arc_fragments.items():
+            arcs[arc_id]["collected"] = count_collected_lore_fragments(fragments)
 
         lore_collected = state.lore_fragments_collected
         lore_donated = state.lore_fragments_donated

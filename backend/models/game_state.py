@@ -60,6 +60,22 @@ def is_lore_fragment_collected(lf: LoreFragment) -> bool:
     return lf.discovered
 
 
+def count_collected_lore_fragments(fragments: list[LoreFragment]) -> int:
+    """Count how many of the given lore fragments count as collected.
+
+    This is the single canonical counting routine for "collected" lore
+    fragments. It delegates the per-fragment decision to
+    :func:`is_lore_fragment_collected` so that every caller shares exactly
+    one definition of what it means for a fragment to be collected.
+
+    :param fragments: The lore fragments to count.
+    :type fragments: list[LoreFragment]
+    :returns: The number of fragments that count as collected.
+    :rtype: int
+    """
+    return sum(1 for lf in fragments if is_lore_fragment_collected(lf))
+
+
 @dataclass
 class GameState:
     """Holds the complete state of a single game session.
@@ -285,7 +301,7 @@ class GameState:
         :returns: The number of discovered lore fragments.
         :rtype: int
         """
-        return sum(1 for lf in self.lore_fragments if is_lore_fragment_collected(lf))
+        return count_collected_lore_fragments(self.lore_fragments)
 
     @property
     def lore_fragments_donated(self) -> int:
