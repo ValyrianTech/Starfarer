@@ -3715,6 +3715,83 @@ class TestGalaxyReachability:
         assert two_systems["b"].x == 150
         assert two_systems["b"].y == 150
 
+    def test_ensure_min_degree_warns_when_systems_remain_below_degree_two(self, caplog) -> None:
+        """_ensure_min_degree logs a warning when it cannot repair every system.
+
+        Three systems that are all mutually far apart (each isolated with
+        degree 0) cannot be repaired by the bounded min-degree pass, so it
+        must log a warning listing the still-under-degree system ids rather
+        than silently asserting an unenforced guarantee (PR #228 review).
+        """
+        import logging
+
+        from backend.generation.universe import _ensure_min_degree
+
+        caplog.set_level(logging.WARNING)
+        systems = {
+            "a": StarSystem(
+                id="a", name="A", x=100, y=100, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+            "b": StarSystem(
+                id="b", name="B", x=100, y=220, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+            "c": StarSystem(
+                id="c", name="C", x=400, y=100, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+        }
+
+        _ensure_min_degree(systems)
+
+        warning_messages = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("still below in-range degree 2" in msg for msg in warning_messages), (
+            f"Expected a min-degree repair warning, got: {warning_messages}"
+        )
+
+    def test_ensure_min_degree_repairs_far_apart_cluster(self) -> None:
+        """The min-degree pass can still repair clusters placed close to the range limit.
+
+        With systems at p=(400,500), s=(500,500), t=(612,500), the natural
+        repair of ``s`` lands it ~107 units from ``p`` — beyond the old
+        ``MAX_JUMP_DISTANCE - 5`` (105) primary margin, so it would have been
+        rejected. The broadened check accepts any placement that stays within
+        ``MAX_JUMP_DISTANCE`` of both the primary and the new target, so the
+        cluster must converge to every system having degree >= 2 (PR #228 review).
+        """
+        from backend.config import MAX_JUMP_DISTANCE
+        from backend.generation.universe import _ensure_min_degree, distance_between
+
+        systems = {
+            "p": StarSystem(
+                id="p", name="P", x=400, y=500, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+            "s": StarSystem(
+                id="s", name="S", x=500, y=500, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+            "t": StarSystem(
+                id="t", name="T", x=612, y=500, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+        }
+
+        _ensure_min_degree(systems)
+
+        ids = list(systems.keys())
+        for sid in ids:
+            degree = sum(
+                1
+                for oid in ids
+                if oid != sid
+                and distance_between(systems[sid], systems[oid]) <= MAX_JUMP_DISTANCE
+            )
+            assert degree >= 2, (
+                f"System {sid} has degree {degree} after repair; expected >= 2"
+            )
+
     def test_gameplay_rounding_matches_can_jump_at_max_range(self) -> None:
         """The generation reachability guarantee must agree with ``can_jump``.
 
