@@ -661,16 +661,16 @@ def _ensure_global_connectivity(systems: dict[str, StarSystem]) -> None:
 
 
 def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
-    """Repair contiguous dead-end pockets so every system has >= 2 in-range neighbours.
+    """Attempt to repair contiguous dead-end pockets by pulling degree<2 systems toward a second in-range neighbour.
 
     ``_ensure_global_connectivity`` only guarantees global reachability, which can
     still leave individual systems as degree-1 "dead-ends" at ``MAX_JUMP_DISTANCE``
     (a system with exactly one in-range neighbour forms a pocket a player cannot
     backtrack out of). This pass iteratively pulls any system whose in-range degree
     is below 2 toward a second neighbour, moving only the leaf systems themselves so
-    that global reachability is preserved. Contiguous dead-end pockets (degree < 2)
-    are pulled toward a second in-range neighbour so that at ``MAX_JUMP_DISTANCE`` no
-    system is a dead-end. See github-222.
+    that global reachability is preserved. The repair is best-effort: it is bounded
+    to a fixed number of iterations and may not fully converge, in which case a
+    warning is logged. See github-222.
 
     :param systems: The dictionary of star systems keyed by system ID.
     :type systems: dict[str, StarSystem]
@@ -697,7 +697,7 @@ def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
     for _ in range(max_iters):
         low = [sid for sid in ids if _degree(sid) < 2]
         if not low:
-            return
+            break
         for sid in low:
             s = systems[sid]
             neighbours = sorted(
@@ -739,9 +739,18 @@ def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
                 phenomenon=s.phenomenon,
                 phenomenon_desc=s.phenomenon_desc,
             )
-            if distance_between(probe, primary) <= margin and distance_between(probe, target) <= MAX_JUMP_DISTANCE:
+            if distance_between(probe, primary) <= MAX_JUMP_DISTANCE and distance_between(probe, target) <= MAX_JUMP_DISTANCE:
                 s.x = new_x
                 s.y = new_y
+
+    remaining = sorted(sid for sid in ids if _degree(sid) < 2)
+    if remaining:
+        logger.warning(
+            "Min-degree repair finished with %d system(s) still below in-range "
+            "degree 2 at MAX_JUMP_DISTANCE: %s",
+            len(remaining),
+            remaining,
+        )
 
 
 def galaxy_is_reachable(systems: dict[str, StarSystem]) -> bool:
