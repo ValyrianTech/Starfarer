@@ -2521,8 +2521,12 @@ class TestAPILore:
 
         assert "lore_fragments_collected" in data
         assert "lore_fragments_total" in data
+        assert "lore_fragments_donated" in data
+        assert "lore_fragments_available" in data
         assert data["lore_fragments_total"] == 20
         assert data["lore_fragments_collected"] == 0
+        assert data["lore_fragments_donated"] == 0
+        assert data["lore_fragments_available"] == 0
 
     def test_discoveries_endpoint_includes_lore_fragment_id(self) -> None:
         """When a discovery has a lore fragment, it should show in discoveries."""
@@ -2734,8 +2738,8 @@ class TestAPILore:
             assert arc_data["collected"] == 0
             assert arc_data["fragments"] == []
 
-    def test_lore_donation_decrements_collected_not_total(self) -> None:
-        """Donating a discovered fragment decrements collected, not total."""
+    def test_lore_donation_keeps_collected_and_tracks_donated(self) -> None:
+        """Donating a discovered fragment keeps collected, increments donated."""
         from backend.models.discovery import LoreFragment
         from backend.multiplayer.database import init_multiplayer_db
 
@@ -2762,6 +2766,8 @@ class TestAPILore:
 
         total_before = data["progress"]["total"]
         collected_before = data["progress"]["collected"]
+        donated_before = data["progress"]["donated"]
+        available_before = data["progress"]["available"]
         assert collected_before == 1
         assert total_before == 21
         assert data["arcs"]["architects"]["collected"] == 1
@@ -2778,8 +2784,64 @@ class TestAPILore:
         data = resp.json()
 
         assert data["progress"]["total"] == total_before
-        assert data["progress"]["collected"] == collected_before - 1
-        assert data["arcs"]["architects"]["collected"] == 0
+        assert data["progress"]["collected"] == collected_before
+        assert data["progress"]["donated"] == donated_before + 1
+        assert data["progress"]["available"] == available_before - 1
+        assert data["arcs"]["architects"]["collected"] == 1
+
+    def test_lore_donation_does_not_decrease_full_state_collected(self) -> None:
+        """GET /api/game/{id} collected is non-decreasing across a donate call."""
+        from backend.models.discovery import LoreFragment
+        from backend.multiplayer.database import init_multiplayer_db
+
+        init_multiplayer_db()
+        resp = client.post("/api/game/new", json={"seed": 42, "shared_universe": True, "game_id": "full-state-donation"})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE[game_id]
+
+        lf = LoreFragment(
+            id="full-state-donation-frag",
+            arc="architects",
+            title="Donation Test Fragment",
+            text="Test lore fragment for donation.",
+            discovered=True,
+            fragment_number=1,
+        )
+        state.lore_fragments.append(lf)
+        game_save(state)
+
+        before = client.get(f"/api/game/{game_id}").json()
+        assert before["lore_fragments_collected"] >= 1
+        collected_before = before["lore_fragments_collected"]
+        donated_before = before["lore_fragments_donated"]
+        available_before = before["lore_fragments_available"]
+
+        resp = client.post(
+            "/api/crossroads/donate-lore",
+            json={"game_id": game_id, "fragment_id": "full-state-donation-frag"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["success"] is True
+
+        after = client.get(f"/api/game/{game_id}").json()
+        assert after["lore_fragments_collected"] >= collected_before
+        assert after["lore_fragments_donated"] == donated_before + 1
+        assert after["lore_fragments_available"] == available_before - 1
+
+    def test_lore_progress_donated_available_zero_when_nothing_donated(self) -> None:
+        """progress.donated and progress.available exist and are 0 before any donation."""
+        resp = client.post("/api/game/new", json={"seed": 42, "game_id": "lore-no-donations"})
+        game_id = resp.json()["game_id"]
+
+        resp = client.get(f"/api/game/{game_id}/lore")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert "donated" in data["progress"]
+        assert "available" in data["progress"]
+        assert data["progress"]["donated"] == 0
+        assert data["progress"]["available"] == 0
 
 
 class TestAPIMainIndex:

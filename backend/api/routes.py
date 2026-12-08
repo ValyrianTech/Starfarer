@@ -1302,14 +1302,16 @@ def api_lore(
     """Retrieve all lore fragments grouped by story arc.
 
     Returns lore fragments organized by arc with discovered/undiscovered
-    status. Also includes overall collection progress. Collected counts
-    include only fragments that are discovered and not donated; donated
-    fragments remain in the totals but are excluded from collected counts.
+    status. Also includes overall collection progress. The ``collected``
+    count reflects fragments that have been discovered (it never decreases
+    when a fragment is donated); the ``donated`` count reflects fragments
+    donated to the Crossroads, and ``available`` is ``collected - donated``
+    (clamped to a non-negative value), i.e. the fragments still in hand.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
     :returns: A dictionary with ``arcs`` (dict of arc ID to arc data)
-        and ``progress`` (collected/total counts).
+        and ``progress`` (collected/total/donated/available counts).
     :rtype: dict
     :raises HTTPException: 404 if the game is not found.
     """
@@ -1365,6 +1367,7 @@ def api_lore(
                     arcs[arc]["collected"] += 1
 
         lore_collected = sum(1 for lf in state.lore_fragments if is_lore_fragment_collected(lf))
+        lore_donated = sum(1 for lf in state.lore_fragments if lf.donated)
         lore_total = len(state.lore_fragments)
 
         return {
@@ -1373,6 +1376,8 @@ def api_lore(
             "progress": {
                 "collected": lore_collected,
                 "total": lore_total,
+                "donated": lore_donated,
+                "available": max(0, lore_collected - lore_donated),
             },
         }
 
@@ -2306,6 +2311,8 @@ def _full_state_response(state: GameState, sort: str | None = None, order: str |
         "systems_total": len(state.systems),
         "game_started": state.game_started,
         "lore_fragments_collected": state.lore_fragments_collected,
+        "lore_fragments_donated": state.lore_fragments_donated,
+        "lore_fragments_available": state.lore_fragments_available,
         "lore_fragments_total": len(state.lore_fragments),
         "factions": state.get_known_factions(),
         "reputation_summary": state.build_reputation_summary(),
