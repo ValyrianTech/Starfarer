@@ -729,17 +729,7 @@ def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
             new_y = target.y - (dy / dist) * margin
             new_x = max(50, min(GALAXY_WIDTH - 50, new_x))
             new_y = max(50, min(GALAXY_HEIGHT - 50, new_y))
-            probe = StarSystem(
-                id=s.id,
-                name=s.name,
-                x=new_x,
-                y=new_y,
-                star_type=s.star_type,
-                star_color=s.star_color,
-                phenomenon=s.phenomenon,
-                phenomenon_desc=s.phenomenon_desc,
-            )
-            if distance_between(probe, primary) <= MAX_JUMP_DISTANCE and distance_between(probe, target) <= MAX_JUMP_DISTANCE:
+            if math.hypot(new_x - primary.x, new_y - primary.y) <= MAX_JUMP_DISTANCE and math.hypot(new_x - target.x, new_y - target.y) <= MAX_JUMP_DISTANCE:
                 s.x = new_x
                 s.y = new_y
 
