@@ -3792,6 +3792,43 @@ class TestGalaxyReachability:
                 f"System {sid} has degree {degree} after repair; expected >= 2"
             )
 
+    def test_no_dead_end_pockets_at_max_jump_range(self) -> None:
+        """Regression guard for github-222.
+
+        At max hyperdrive range every system must have at least two in-range
+        neighbours (no degree-1 or degree-0 dead-end pockets), and the whole
+        galaxy must be reachable from any starting system.
+        """
+        from backend.config import MAX_JUMP_RANGE
+        from backend.generation.universe import (
+            distance_between,
+            generate_universe,
+            system_component_at_range,
+        )
+
+        systems, _ = generate_universe(42)
+        ids = list(systems.keys())
+
+        for sid in ids:
+            degree = sum(
+                1
+                for other in ids
+                if other != sid
+                and distance_between(systems[sid], systems[other])
+                <= MAX_JUMP_RANGE * 10
+            )
+            assert degree >= 2, (
+                f"System {sid} has degree {degree} at max jump range "
+                f"{MAX_JUMP_RANGE} LY; expected >= 2 (no dead-end pockets)"
+            )
+
+        first = ids[0]
+        reachable = system_component_at_range(systems, first, MAX_JUMP_RANGE)
+        assert reachable == set(ids), (
+            f"Galaxy not fully connected at max jump range {MAX_JUMP_RANGE} LY: "
+            f"component from {first} has {len(reachable)} systems, expected {len(ids)}"
+        )
+
     def test_gameplay_rounding_matches_can_jump_at_max_range(self) -> None:
         """The generation reachability guarantee must agree with ``can_jump``.
 
@@ -3930,40 +3967,3 @@ class TestStartSystemSelection:
         assert not any(
             "best starting pocket" in msg for msg in warning_messages
         ), f"Did not expect starting pocket warning, got: {warning_messages}"
-
-    def test_no_dead_end_pockets_at_max_jump_range(self) -> None:
-        """Regression guard for github-222.
-
-        At max hyperdrive range every system must have at least two in-range
-        neighbours (no degree-1 or degree-0 dead-end pockets), and the whole
-        galaxy must be reachable from any starting system.
-        """
-        from backend.config import MAX_JUMP_RANGE
-        from backend.generation.universe import (
-            distance_between,
-            generate_universe,
-            system_component_at_range,
-        )
-
-        systems, _ = generate_universe(42)
-        ids = list(systems.keys())
-
-        for sid in ids:
-            degree = sum(
-                1
-                for other in ids
-                if other != sid
-                and distance_between(systems[sid], systems[other])
-                <= MAX_JUMP_RANGE * 10
-            )
-            assert degree >= 2, (
-                f"System {sid} has degree {degree} at max jump range "
-                f"{MAX_JUMP_RANGE} LY; expected >= 2 (no dead-end pockets)"
-            )
-
-        first = ids[0]
-        reachable = system_component_at_range(systems, first, MAX_JUMP_RANGE)
-        assert reachable == set(ids), (
-            f"Galaxy not fully connected at max jump range {MAX_JUMP_RANGE} LY: "
-            f"component from {first} has {len(reachable)} systems, expected {len(ids)}"
-        )
