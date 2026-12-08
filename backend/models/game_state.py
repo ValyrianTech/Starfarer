@@ -289,9 +289,14 @@ class GameState:
 
     @property
     def lore_fragments_donated(self) -> int:
-        """Count of lore fragments donated to the Crossroads.
+        """Count of lore fragments currently flagged as donated to the Crossroads.
 
-        This is a monotonic counter of donations made from this game.
+        This is the number of fragments with ``donated`` set (the
+        currently-donated set), not a monotonic/lifetime count of donations.
+        A fragment claimed back via ``claim_lore`` has its ``donated`` flag
+        reset to ``False`` and is therefore no longer counted here. This
+        contrasts with :meth:`lore_fragments_collected`, which is a monotonic
+        count of ever-discovered fragments.
 
         :returns: The number of lore fragments with ``donated`` set.
         :rtype: int
