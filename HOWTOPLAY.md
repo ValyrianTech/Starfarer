@@ -119,7 +119,7 @@ GET /api/game/{game_id}/galaxy
 
 Returns all 50 systems with coordinates, star types, and visited status. The `current_system_id` field tells you where your ship is. Each system entry now also includes `distance_ly` (distance from your current system, rounded to 0.1 LY) and `fuel_cost` (fuel for a jump from your current system, minimum 1) — the current system reports `0.0`/`0`, so you can read reachability and jump costs straight off the map. If the ship has no current system, both are `null`.
 
-The galaxy is fully connected: with `hyperdrive` maxed out (9 LY jump range) every one of the 50 systems is reachable from any starting system through a chain of in-range jumps, so you can never be permanently cut off from part of the map. A new game now starts in the system whose connected component at the initial jump range (4 LY) is the largest, where connectivity is measured on the raw galaxy-coordinate distance (10 coordinate units per light-year; a system is connected to another when their straight-line coordinate distance is at most 40 units), chosen deterministically with ties broken by the smallest system id. No system positions are moved, and the starting pocket at the initial jump range is typically only a handful of systems (the game logs a warning if the best pocket has fewer than 3 systems) — the rest of the map opens up as you upgrade your hyperdrive.
+The galaxy is fully connected: with `hyperdrive` maxed out (11 LY jump range) every one of the 50 systems is reachable from any starting system through a chain of in-range jumps, so you can never be permanently cut off from part of the map. A new game now starts in the system whose connected component at the initial jump range (6 LY) is the largest, where connectivity is measured on the raw galaxy-coordinate distance (10 coordinate units per light-year; a system is connected to another when their straight-line coordinate distance is at most 60 units), chosen deterministically with ties broken by the smallest system id. No system positions are moved, and the starting pocket at the initial jump range is typically only a handful of systems (the game logs a warning if the best pocket has fewer than 3 systems) — the rest of the map opens up as you upgrade your hyperdrive.
 
 ### 3.2 Check Nearby Systems
 
@@ -363,7 +363,7 @@ Content-Type: application/json
 | Morale | 80 | 100 | Below 30 triggers negative crew events. |
 | Credits | 1000 | ∞ | Universal currency. |
 | Crew | 4 | 10 | A stat that can decrease through sub-surface exploration (one crew member is expended per attempt). Lost crew must be re-hired at a station for 150 credits each; hiring is capped at max_crew. |
-| Jump Range | 4 LY | ∞ | Max light-years per jump. Upgradable. |
+| Jump Range | 6 LY | ∞ | Max light-years per jump. Upgradable. |
 | Scanner | 1 | 5 | Detection range. Upgradable. |
 
 > **Note:** The Scanner stat starts at 1 and is upgraded in **4 purchases** to reach its ceiling of 5 (the upgrade counter is 0-based, so it counts 0..4).
@@ -590,8 +590,8 @@ Content-Type: application/json
 > `initial + current_level`. Specifically, the `scanner` starts at stat 1, so
 > it takes **4 purchases** to reach the ceiling stat of 5 (the scanner reports
 > `current_level` 0..4 and `max_level` 4 in the upgrades endpoint), while the
-> `hyperdrive` starts at jump range 4, so its `current_level` counts purchases
-> up to 5 (stat 9). When `current_level == max_level`, the upgrades endpoint
+> `hyperdrive` starts at jump range 6, so its `current_level` counts purchases
+> up to 5 (stat 11). When `current_level == max_level`, the upgrades endpoint
 > reports `can_upgrade: false` and `blocked_reason: "max level"` — there is no
 > extra level to buy once `ship.scanner` is 5.
 

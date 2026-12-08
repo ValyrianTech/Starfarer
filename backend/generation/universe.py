@@ -620,6 +620,7 @@ def _ensure_global_connectivity(systems: dict[str, StarSystem]) -> None:
         edges = _prim_mst_edges()
         over = [e for e in edges if e[2] > MAX_JUMP_DISTANCE]
         if not over:
+            _ensure_min_degree(systems)
             return
         u_id, v_id, _edge_len = max(over, key=lambda e: e[2])
 
@@ -657,6 +658,83 @@ def _ensure_global_connectivity(systems: dict[str, StarSystem]) -> None:
         "Galaxy connectivity contraction did not converge after %d iterations.",
         max_iters,
     )
+
+
+def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
+    """Repair contiguous dead-end pockets so every system has >= 2 in-range neighbours.
+
+    ``_ensure_global_connectivity`` only guarantees global reachability, which can
+    still leave individual systems as degree-1 "dead-ends" at ``MAX_JUMP_DISTANCE``
+    (a system with exactly one in-range neighbour forms a pocket a player cannot
+    backtrack out of). This pass iteratively pulls any system whose in-range degree
+    is below 2 toward a second neighbour, moving only the leaf systems themselves so
+    that global reachability is preserved. Contiguous dead-end pockets (degree < 2)
+    are pulled toward a second in-range neighbour so that at ``MAX_JUMP_DISTANCE`` no
+    system is a dead-end. See github-222.
+
+    :param systems: The dictionary of star systems keyed by system ID.
+    :type systems: dict[str, StarSystem]
+    """
+    if len(systems) < 3:
+        return
+    ids = list(systems.keys())
+    margin = MAX_JUMP_DISTANCE - 5
+    max_iters = 50
+
+    def _degree(sid: str) -> int:
+        s = systems[sid]
+        return sum(
+            1 for oid in ids if oid != sid and distance_between(s, systems[oid]) <= MAX_JUMP_DISTANCE
+        )
+
+    for _ in range(max_iters):
+        low = [sid for sid in ids if _degree(sid) < 2]
+        if not low:
+            return
+        for sid in low:
+            s = systems[sid]
+            neighbours = sorted(
+                (distance_between(s, systems[oid]), oid)
+                for oid in ids if oid != sid
+            )
+            if not neighbours:
+                continue  # pragma: no cover
+            primary_id = neighbours[0][1]
+            primary = systems[primary_id]
+            candidates = sorted(
+                (distance_between(primary, systems[oid]), oid)
+                for oid in ids if oid not in (sid, primary_id)
+            )
+            target_id = None
+            for _d, oid in candidates:
+                if distance_between(s, systems[oid]) > MAX_JUMP_DISTANCE:
+                    target_id = oid
+                    break
+            if target_id is None:
+                continue  # pragma: no cover
+            target = systems[target_id]
+            dx = target.x - s.x
+            dy = target.y - s.y
+            dist = math.hypot(dx, dy)
+            if dist < 1e-9:
+                continue  # pragma: no cover
+            new_x = target.x - (dx / dist) * margin
+            new_y = target.y - (dy / dist) * margin
+            new_x = max(50, min(GALAXY_WIDTH - 50, new_x))
+            new_y = max(50, min(GALAXY_HEIGHT - 50, new_y))
+            probe = StarSystem(
+                id=s.id,
+                name=s.name,
+                x=new_x,
+                y=new_y,
+                star_type=s.star_type,
+                star_color=s.star_color,
+                phenomenon=s.phenomenon,
+                phenomenon_desc=s.phenomenon_desc,
+            )
+            if distance_between(probe, primary) <= margin and distance_between(probe, target) <= MAX_JUMP_DISTANCE:
+                s.x = new_x
+                s.y = new_y
 
 
 def galaxy_is_reachable(systems: dict[str, StarSystem]) -> bool:

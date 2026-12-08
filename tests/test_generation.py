@@ -3693,6 +3693,28 @@ class TestGalaxyReachability:
 
             assert len(visited) == GALAXY_SYSTEM_COUNT
 
+    def test_ensure_min_degree_returns_early_for_fewer_than_three_systems(self) -> None:
+        """Coarse guard: _ensure_min_degree returns immediately when there are fewer than 3 systems (covers the len < 3 early return for github-222)."""
+        from backend.generation.universe import _ensure_min_degree
+
+        two_systems = {
+            "a": StarSystem(
+                id="a", name="A", x=100, y=100, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+            "b": StarSystem(
+                id="b", name="B", x=150, y=150, star_type="G",
+                star_color="#fff", phenomenon="none", phenomenon_desc="",
+            ),
+        }
+
+        _ensure_min_degree(two_systems)
+
+        assert two_systems["a"].x == 100
+        assert two_systems["a"].y == 100
+        assert two_systems["b"].x == 150
+        assert two_systems["b"].y == 150
+
     def test_gameplay_rounding_matches_can_jump_at_max_range(self) -> None:
         """The generation reachability guarantee must agree with ``can_jump``.
 
@@ -3831,3 +3853,40 @@ class TestStartSystemSelection:
         assert not any(
             "best starting pocket" in msg for msg in warning_messages
         ), f"Did not expect starting pocket warning, got: {warning_messages}"
+
+    def test_no_dead_end_pockets_at_max_jump_range(self) -> None:
+        """Regression guard for github-222.
+
+        At max hyperdrive range every system must have at least two in-range
+        neighbours (no degree-1 or degree-0 dead-end pockets), and the whole
+        galaxy must be reachable from any starting system.
+        """
+        from backend.config import MAX_JUMP_RANGE
+        from backend.generation.universe import (
+            distance_between,
+            generate_universe,
+            system_component_at_range,
+        )
+
+        systems, _ = generate_universe(42)
+        ids = list(systems.keys())
+
+        for sid in ids:
+            degree = sum(
+                1
+                for other in ids
+                if other != sid
+                and distance_between(systems[sid], systems[other])
+                <= MAX_JUMP_RANGE * 10
+            )
+            assert degree >= 2, (
+                f"System {sid} has degree {degree} at max jump range "
+                f"{MAX_JUMP_RANGE} LY; expected >= 2 (no dead-end pockets)"
+            )
+
+        first = ids[0]
+        reachable = system_component_at_range(systems, first, MAX_JUMP_RANGE)
+        assert reachable == set(ids), (
+            f"Galaxy not fully connected at max jump range {MAX_JUMP_RANGE} LY: "
+            f"component from {first} has {len(reachable)} systems, expected {len(ids)}"
+        )
