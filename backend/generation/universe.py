@@ -708,15 +708,16 @@ def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
                 continue  # pragma: no cover
             primary_id = neighbours[0][1]
             primary = systems[primary_id]
-            candidates = sorted(
-                (distance_between(primary, systems[oid]), oid)
-                for oid in ids if oid not in (sid, primary_id)
+            target_id = min(
+                (
+                    oid
+                    for oid in ids
+                    if oid not in (sid, primary_id)
+                    and distance_between(s, systems[oid]) > MAX_JUMP_DISTANCE
+                ),
+                key=lambda oid: distance_between(s, systems[oid]),
+                default=None,
             )
-            target_id = None
-            for _d, oid in candidates:
-                if distance_between(s, systems[oid]) > MAX_JUMP_DISTANCE:
-                    target_id = oid
-                    break
             if target_id is None:
                 continue  # pragma: no cover
             target = systems[target_id]
