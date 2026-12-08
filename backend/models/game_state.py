@@ -305,16 +305,19 @@ class GameState:
 
     @property
     def lore_fragments_available(self) -> int:
-        """Count of collected lore fragments that are not yet donated.
+        """Count of lore fragments that are discovered and not yet donated.
 
-        This is the 'in hand' count: collected minus donated, clamped to
-        be non-negative (it never goes negative, even if a pathological
-        save had more donated than collected fragments).
+        This is the 'in hand' count: fragments with ``discovered`` set and
+        ``donated`` unset. It is computed directly (counting discovered-and-
+        not-donated fragments) rather than as ``collected - donated`` so that an
+        undiscovered-but-donated fragment (a pathological save that sets
+        ``donated`` without ``discovered``) is never wrongly subtracted from the
+        in-hand total.
 
-        :returns: ``max(0, collected - donated)``.
+        :returns: The number of fragments that are discovered and not donated.
         :rtype: int
         """
-        return max(0, self.lore_fragments_collected - self.lore_fragments_donated)
+        return sum(1 for lf in self.lore_fragments if lf.discovered and not lf.donated)
 
     def build_reputation_summary(self) -> dict:
         """Build a reputation summary dictionary for the three core factions.
