@@ -2972,6 +2972,39 @@ class TestLoreFragmentsAvailable:
         state.lore_fragments = []
         assert state.lore_fragments_available == 0
 
+    def test_available_counts_discovered_and_not_donated(self) -> None:
+        """Available counts discovered-and-not-donated, not collected - donated."""
+        state = new_game(seed=42)
+        state.lore_fragments = [
+            LoreFragment(
+                id="lore_avail_in_hand",
+                arc="architects",
+                title="In Hand",
+                text="...",
+                discovered=True,
+                donated=False,
+            ),
+            LoreFragment(
+                id="lore_avail_discovered_donated",
+                arc="architects",
+                title="Donated",
+                text="...",
+                discovered=True,
+                donated=True,
+            ),
+            LoreFragment(
+                id="lore_avail_undiscovered_donated",
+                arc="architects",
+                title="Undiscovered",
+                text="...",
+                discovered=False,
+                donated=True,
+            ),
+        ]
+        assert state.lore_fragments_collected == 2
+        assert state.lore_fragments_donated == 2
+        assert state.lore_fragments_available == 1
+
 
 class TestLoreExploration:
     """Tests for lore fragment discovery during exploration."""

@@ -1305,8 +1305,8 @@ def api_lore(
     status. Also includes overall collection progress. The ``collected``
     count reflects fragments that have been discovered (it never decreases
     when a fragment is donated); the ``donated`` count reflects fragments
-    donated to the Crossroads, and ``available`` is ``collected - donated``
-    (clamped to a non-negative value), i.e. the fragments still in hand.
+    donated to the Crossroads, and ``available`` is the number of fragments
+    that are discovered and not donated, i.e. the fragments still in hand.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
@@ -1366,8 +1366,8 @@ def api_lore(
                 if is_lore_fragment_collected(lore):
                     arcs[arc]["collected"] += 1
 
-        lore_collected = sum(1 for lf in state.lore_fragments if is_lore_fragment_collected(lf))
-        lore_donated = sum(1 for lf in state.lore_fragments if lf.donated)
+        lore_collected = state.lore_fragments_collected
+        lore_donated = state.lore_fragments_donated
         lore_total = len(state.lore_fragments)
 
         return {
@@ -1377,7 +1377,7 @@ def api_lore(
                 "collected": lore_collected,
                 "total": lore_total,
                 "donated": lore_donated,
-                "available": max(0, lore_collected - lore_donated),
+                "available": state.lore_fragments_available,
             },
         }
 
