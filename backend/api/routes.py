@@ -85,7 +85,7 @@ from backend.missions import (
     get_primary_faction_id,
 )
 from backend.models.faction import get_faction
-from backend.models.game_state import GameState, is_lore_fragment_collected
+from backend.models.game_state import GameState, count_collected_lore_fragments
 from backend.multiplayer.ripples import create_ripple
 from backend.utils import deterministic_hash, seeded_random
 from backend.version import HOWTOPLAY_PATH, resolve_commit_sha
@@ -1302,14 +1302,16 @@ def api_lore(
     """Retrieve all lore fragments grouped by story arc.
 
     Returns lore fragments organized by arc with discovered/undiscovered
-    status. Also includes overall collection progress. Collected counts
-    include only fragments that are discovered and not donated; donated
-    fragments remain in the totals but are excluded from collected counts.
+    status. Also includes overall collection progress. The ``collected``
+    count reflects fragments that have been discovered (it never decreases
+    when a fragment is donated); the ``donated`` count reflects fragments
+    donated to the Crossroads, and ``available`` is the number of fragments
+    that are discovered and not donated, i.e. the fragments still in hand.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
     :returns: A dictionary with ``arcs`` (dict of arc ID to arc data)
-        and ``progress`` (collected/total counts).
+        and ``progress`` (collected/total/donated/available counts).
     :rtype: dict
     :raises HTTPException: 404 if the game is not found.
     """
@@ -1330,6 +1332,7 @@ def api_lore(
                 "total": 0,
             }
 
+        arc_fragments: dict[str, list] = {}
         for lore in state.lore_fragments:
             arc = lore.arc
             if arc in arcs:
@@ -1361,10 +1364,13 @@ def api_lore(
 
                 arcs[arc]["fragments"].append(frag_dict)
                 arcs[arc]["total"] += 1
-                if is_lore_fragment_collected(lore):
-                    arcs[arc]["collected"] += 1
+                arc_fragments.setdefault(arc, []).append(lore)
 
-        lore_collected = sum(1 for lf in state.lore_fragments if is_lore_fragment_collected(lf))
+        for arc_id, fragments in arc_fragments.items():
+            arcs[arc_id]["collected"] = count_collected_lore_fragments(fragments)
+
+        lore_collected = state.lore_fragments_collected
+        lore_donated = state.lore_fragments_donated
         lore_total = len(state.lore_fragments)
 
         return {
@@ -1373,6 +1379,8 @@ def api_lore(
             "progress": {
                 "collected": lore_collected,
                 "total": lore_total,
+                "donated": lore_donated,
+                "available": state.lore_fragments_available,
             },
         }
 
@@ -2306,6 +2314,8 @@ def _full_state_response(state: GameState, sort: str | None = None, order: str |
         "systems_total": len(state.systems),
         "game_started": state.game_started,
         "lore_fragments_collected": state.lore_fragments_collected,
+        "lore_fragments_donated": state.lore_fragments_donated,
+        "lore_fragments_available": state.lore_fragments_available,
         "lore_fragments_total": len(state.lore_fragments),
         "factions": state.get_known_factions(),
         "reputation_summary": state.build_reputation_summary(),

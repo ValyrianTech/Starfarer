@@ -47,16 +47,33 @@ _rep_label = rep_label
 def is_lore_fragment_collected(lf: LoreFragment) -> bool:
     """Return whether a lore fragment counts as collected.
 
-    A fragment counts as collected when it has been discovered and has not
-    yet been donated. Donated fragments remain in ``lore_fragments`` (so
-    collection totals stay stable), but are excluded from collected counts.
+    A fragment counts as collected once it has been discovered, regardless
+    of whether it has since been donated. Donating a fragment does not
+    un-collect it; the ``donated`` flag is tracked separately for donation
+    accounting.
 
     :param lf: The lore fragment to evaluate.
     :type lf: LoreFragment
-    :returns: ``True`` if the fragment is discovered and not donated.
+    :returns: ``True`` if the fragment has been discovered.
     :rtype: bool
     """
-    return lf.discovered and not lf.donated
+    return lf.discovered
+
+
+def count_collected_lore_fragments(fragments: list[LoreFragment]) -> int:
+    """Count how many of the given lore fragments count as collected.
+
+    This is the single canonical counting routine for "collected" lore
+    fragments. It delegates the per-fragment decision to
+    :func:`is_lore_fragment_collected` so that every caller shares exactly
+    one definition of what it means for a fragment to be collected.
+
+    :param fragments: The lore fragments to count.
+    :type fragments: list[LoreFragment]
+    :returns: The number of fragments that count as collected.
+    :rtype: int
+    """
+    return sum(1 for lf in fragments if is_lore_fragment_collected(lf))
 
 
 @dataclass
@@ -276,15 +293,47 @@ class GameState:
 
     @property
     def lore_fragments_collected(self) -> int:
-        """Count of lore fragments that are discovered and not yet donated.
+        """Count of distinct lore fragments ever discovered.
 
-        Donated fragments remain in ``lore_fragments`` (so collection
-        totals stay stable), but are no longer counted as collected.
+        This is a monotonic counter: once a fragment is discovered it is
+        counted forever, and donating it does not un-collect it.
 
-        :returns: The number of discovered, non-donated lore fragments.
+        :returns: The number of discovered lore fragments.
         :rtype: int
         """
-        return sum(1 for lf in self.lore_fragments if is_lore_fragment_collected(lf))
+        return count_collected_lore_fragments(self.lore_fragments)
+
+    @property
+    def lore_fragments_donated(self) -> int:
+        """Count of lore fragments currently flagged as donated to the Crossroads.
+
+        This is the number of fragments with ``donated`` set (the
+        currently-donated set), not a monotonic/lifetime count of donations.
+        A fragment claimed back via ``claim_lore`` has its ``donated`` flag
+        reset to ``False`` and is therefore no longer counted here. This
+        contrasts with :meth:`lore_fragments_collected`, which is a monotonic
+        count of ever-discovered fragments.
+
+        :returns: The number of lore fragments with ``donated`` set.
+        :rtype: int
+        """
+        return sum(1 for lf in self.lore_fragments if lf.donated is True)
+
+    @property
+    def lore_fragments_available(self) -> int:
+        """Count of lore fragments that are discovered and not yet donated.
+
+        This is the 'in hand' count: fragments with ``discovered`` set and
+        ``donated`` unset. It is computed directly (counting discovered-and-
+        not-donated fragments) rather than as ``collected - donated`` so that an
+        undiscovered-but-donated fragment (a pathological save that sets
+        ``donated`` without ``discovered``) is never wrongly subtracted from the
+        in-hand total.
+
+        :returns: The number of fragments that are discovered and not donated.
+        :rtype: int
+        """
+        return sum(1 for lf in self.lore_fragments if lf.discovered and not lf.donated)
 
     def build_reputation_summary(self) -> dict:
         """Build a reputation summary dictionary for the three core factions.
@@ -322,6 +371,8 @@ class GameState:
             "log_count": len(self.log_entries),
             "game_started": self.game_started,
             "lore_fragments_collected": self.lore_fragments_collected,
+            "lore_fragments_donated": self.lore_fragments_donated,
+            "lore_fragments_available": self.lore_fragments_available,
             "lore_fragments_total": len(self.lore_fragments),
             "faction_relations": self.get_known_factions(),
             "reputation_summary": self.build_reputation_summary(),

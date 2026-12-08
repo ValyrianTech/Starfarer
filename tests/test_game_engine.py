@@ -181,7 +181,11 @@ class TestGameManager:
         summary = state.state_summary()
         assert "lore_fragments_collected" in summary
         assert "lore_fragments_total" in summary
+        assert "lore_fragments_donated" in summary
+        assert "lore_fragments_available" in summary
         assert summary["lore_fragments_collected"] == 0
+        assert summary["lore_fragments_donated"] == 0
+        assert summary["lore_fragments_available"] == 0
         assert summary["lore_fragments_total"] == len(state.lore_fragments)
 
     def test_get_game_state_includes_lore(self) -> None:
@@ -2838,6 +2842,168 @@ class TestLoreFragmentsCollected:
             lf.discovered = True
         assert state.lore_fragments_collected == len(state.lore_fragments)
         assert state.lore_fragments_collected == 20
+
+    def test_discovered_and_donated_still_counts_collected(self) -> None:
+        """A discovered+donated fragment still counts as collected."""
+        from backend.models.game_state import is_lore_fragment_collected
+
+        lf = LoreFragment(
+            id="lore_donated_still_collected",
+            arc="architects",
+            title="Donated",
+            text="...",
+            discovered=True,
+            donated=True,
+        )
+        assert is_lore_fragment_collected(lf) is True
+
+        state = new_game(seed=42)
+        state.lore_fragments = [lf]
+        assert state.lore_fragments_collected == 1
+
+    def test_undiscovered_does_not_count_even_if_donated(self) -> None:
+        """An undiscovered fragment never counts, even if donated is set."""
+        from backend.models.game_state import is_lore_fragment_collected
+
+        lf = LoreFragment(
+            id="lore_undiscovered_donated",
+            arc="architects",
+            title="Undiscovered",
+            text="...",
+            discovered=False,
+            donated=True,
+        )
+        assert is_lore_fragment_collected(lf) is False
+
+        state = new_game(seed=42)
+        state.lore_fragments = [lf]
+        assert state.lore_fragments_collected == 0
+
+
+class TestLoreFragmentsDonated:
+    """Tests for the GameState.lore_fragments_donated property."""
+
+    def test_zero_when_none_donated(self) -> None:
+        """Property returns 0 when no fragments have been donated."""
+        state = new_game(seed=42)
+        for lf in state.lore_fragments:
+            lf.discovered = True
+            lf.donated = False
+        assert state.lore_fragments_donated == 0
+
+    def test_counts_donated_fragments(self) -> None:
+        """Property counts only fragments with donated=True."""
+        state = new_game(seed=42)
+        state.lore_fragments = []
+        for i in range(5):
+            lf = LoreFragment(
+                id=f"lore_donated_{i}",
+                arc="architects",
+                title=f"Lore {i}",
+                text="...",
+                discovered=True,
+                donated=(i < 2),
+            )
+            state.lore_fragments.append(lf)
+        assert state.lore_fragments_donated == 2
+
+    def test_state_summary_reports_donated_and_available(self) -> None:
+        """state_summary reports the new counters with correct values."""
+        state = new_game(seed=42)
+        state.lore_fragments = []
+        for i in range(5):
+            lf = LoreFragment(
+                id=f"lore_summary_{i}",
+                arc="architects",
+                title=f"Lore {i}",
+                text="...",
+                discovered=True,
+                donated=(i < 2),
+            )
+            state.lore_fragments.append(lf)
+        summary = state.state_summary()
+        assert summary["lore_fragments_collected"] == 5
+        assert summary["lore_fragments_donated"] == 2
+        assert summary["lore_fragments_available"] == 3
+        assert summary["lore_fragments_total"] == 5
+
+
+class TestLoreFragmentsAvailable:
+    """Tests for the GameState.lore_fragments_available property."""
+
+    def test_available_is_collected_minus_donated(self) -> None:
+        """Property equals collected - donated."""
+        state = new_game(seed=42)
+        state.lore_fragments = []
+        for i in range(5):
+            lf = LoreFragment(
+                id=f"lore_avail_{i}",
+                arc="architects",
+                title=f"Lore {i}",
+                text="...",
+                discovered=True,
+                donated=(i < 2),
+            )
+            state.lore_fragments.append(lf)
+        assert state.lore_fragments_collected == 5
+        assert state.lore_fragments_donated == 2
+        assert state.lore_fragments_available == 3
+
+    def test_available_clamped_to_non_negative(self) -> None:
+        """Property never goes negative when donated exceeds collected."""
+        state = new_game(seed=42)
+        state.lore_fragments = []
+        lf = LoreFragment(
+            id="lore_clamp",
+            arc="architects",
+            title="Clamp",
+            text="...",
+            discovered=False,
+            donated=True,
+        )
+        state.lore_fragments.append(lf)
+        assert state.lore_fragments_collected == 0
+        assert state.lore_fragments_donated == 1
+        assert state.lore_fragments_available == 0
+
+    def test_available_zero_when_nothing_collected(self) -> None:
+        """Property returns 0 when there are no fragments at all."""
+        state = new_game(seed=42)
+        state.lore_fragments = []
+        assert state.lore_fragments_available == 0
+
+    def test_available_counts_discovered_and_not_donated(self) -> None:
+        """Available counts discovered-and-not-donated, not collected - donated."""
+        state = new_game(seed=42)
+        state.lore_fragments = [
+            LoreFragment(
+                id="lore_avail_in_hand",
+                arc="architects",
+                title="In Hand",
+                text="...",
+                discovered=True,
+                donated=False,
+            ),
+            LoreFragment(
+                id="lore_avail_discovered_donated",
+                arc="architects",
+                title="Donated",
+                text="...",
+                discovered=True,
+                donated=True,
+            ),
+            LoreFragment(
+                id="lore_avail_undiscovered_donated",
+                arc="architects",
+                title="Undiscovered",
+                text="...",
+                discovered=False,
+                donated=True,
+            ),
+        ]
+        assert state.lore_fragments_collected == 2
+        assert state.lore_fragments_donated == 2
+        assert state.lore_fragments_available == 1
 
 
 class TestLoreExploration:
