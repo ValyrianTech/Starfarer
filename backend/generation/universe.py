@@ -682,6 +682,13 @@ def _ensure_min_degree(systems: dict[str, StarSystem]) -> None:
     max_iters = 50
 
     def _degree(sid: str) -> int:
+        """Count how many other systems are within jump range of ``sid``.
+
+        :param sid: The system ID whose in-range degree is being counted.
+        :type sid: str
+        :returns: The number of other systems within ``MAX_JUMP_DISTANCE`` of ``sid``.
+        :rtype: int
+        """
         s = systems[sid]
         return sum(
             1 for oid in ids if oid != sid and distance_between(s, systems[oid]) <= MAX_JUMP_DISTANCE
