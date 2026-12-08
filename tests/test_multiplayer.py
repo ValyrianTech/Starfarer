@@ -1642,9 +1642,10 @@ class TestMultiplayerCrossroads:
         GAME_STORE.pop(donor.id, None)
         GAME_STORE.pop(claimer.id, None)
 
-    def test_donate_lore_preserves_total_and_decreases_collected(self) -> None:
-        """Donating a lore fragment keeps lore_fragments_total stable while
-        lore_fragments_collected decreases by one."""
+    def test_donate_lore_keeps_collected_and_increments_donated(self) -> None:
+        """Donating a lore fragment keeps lore_fragments_total and
+        lore_fragments_collected stable while lore_fragments_donated
+        increases by one and lore_fragments_available decreases by one."""
         state = new_game(42, "LoreDonor", shared_universe=True)
         GAME_STORE[state.id] = state
         lf = _make_lore_fragment("lore_total_test", discovered=True)
@@ -1653,13 +1654,17 @@ class TestMultiplayerCrossroads:
         summary_before = state.state_summary()
         total_before = summary_before["lore_fragments_total"]
         collected_before = summary_before["lore_fragments_collected"]
+        donated_before = summary_before["lore_fragments_donated"]
+        available_before = summary_before["lore_fragments_available"]
 
         result = donate_lore(state, "lore_total_test")
         assert result["success"] is True
 
         summary_after = state.state_summary()
         assert summary_after["lore_fragments_total"] == total_before
-        assert summary_after["lore_fragments_collected"] == collected_before - 1
+        assert summary_after["lore_fragments_collected"] == collected_before
+        assert summary_after["lore_fragments_donated"] == donated_before + 1
+        assert summary_after["lore_fragments_available"] == available_before - 1
         GAME_STORE.pop(state.id, None)
 
     def test_claim_lore_succeeds_after_donor_keeps_fragment(self) -> None:
