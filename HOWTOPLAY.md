@@ -713,7 +713,7 @@ Returns all lore fragments organized by story arc. Each arc shows:
 - `collected` / `total` — progress counts
 - `hint` — for undiscovered fragments, a clue about where to look
 
-Discovered fragments include `discovery_location` (system - body), `discovery_date`, and `discovery_timestamp`. The overall `progress` field tracks your collection completion.
+Discovered fragments include `discovery_location` (system - body), `discovery_date`, and `discovery_timestamp`. The overall `progress` field tracks your collection completion: it carries `collected`, `total`, `donated`, and `available` — where `collected` is the count of fragments ever discovered (monotonic, it does not decrease when you donate), `donated` is the count you have donated to the Crossroads, and `available` is the in-hand count (`collected - donated`, never negative).
 
 Lore fragments are found during exploration when you land on the right body. Hints from the lore viewer guide you toward their locations.
 
