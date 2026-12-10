@@ -6,15 +6,19 @@ relative to the nearest trading station and returns a warning
 level and supporting information.
 """
 
-from backend.config import JUMP_FUEL_COST_PER_LY
-from backend.game.engine import _cheapest_reachable
+from backend.game.engine import _cheapest_reachable, jump_distance_ly, jump_fuel_cost
 from backend.generation.universe import distance_between
 from backend.models.game_state import GameState
 from backend.models.system import StarSystem
 
 
 def get_fuel_status(game_state: GameState, systems: dict[str, StarSystem]) -> dict:
-    """Evaluate fuel status relative to the nearest trading station.
+    """Evaluate fuel status relative to the nearest reachable trading station.
+
+    The nearest station is the nearest trading station that lies within the
+    ship's jump range. Fuel figures use the canonical engine helpers
+    (:func:`backend.game.engine.jump_distance_ly` and
+    :func:`backend.game.engine.jump_fuel_cost`).
 
     :param game_state: The current GameState instance.
     :type game_state: GameState
@@ -61,12 +65,16 @@ def get_fuel_status(game_state: GameState, systems: dict[str, StarSystem]) -> di
 
     nearest_system = None
     nearest_distance = float("inf")
+    any_station = False
 
     if current_system:
         for sys_data in systems.values():
             if not sys_data.has_trading_station:
                 continue
+            any_station = True
             dist = distance_between(current_system, sys_data)
+            if jump_distance_ly(dist) > game_state.ship.jump_range:
+                continue
             if dist < nearest_distance:
                 nearest_distance = dist
                 nearest_system = sys_data
@@ -74,7 +82,11 @@ def get_fuel_status(game_state: GameState, systems: dict[str, StarSystem]) -> di
     if nearest_system is None:
         return {
             "level": "unknown",
-            "message": "No trading stations in known space",
+            "message": (
+                "No trading stations in known space"
+                if not any_station
+                else "No trading station within jump range"
+            ),
             "current_fuel": current_fuel,
             "fuel_for_round_trip": 0,
             "fuel_for_one_way": 0,
@@ -85,9 +97,9 @@ def get_fuel_status(game_state: GameState, systems: dict[str, StarSystem]) -> di
             "stranded": stranded,
         }
 
-    distance_ly = nearest_distance / 10.0
-    fuel_for_one_way = max(1, int(distance_ly * JUMP_FUEL_COST_PER_LY))
-    fuel_for_round_trip = max(1, int(distance_ly * JUMP_FUEL_COST_PER_LY * 2))
+    dist_ly = jump_distance_ly(nearest_distance)
+    fuel_for_one_way = jump_fuel_cost(dist_ly)
+    fuel_for_round_trip = jump_fuel_cost(dist_ly) * 2
 
     if current_fuel < 5:
         level = "critical"
@@ -109,7 +121,7 @@ def get_fuel_status(game_state: GameState, systems: dict[str, StarSystem]) -> di
         "fuel_for_round_trip": fuel_for_round_trip,
         "fuel_for_one_way": fuel_for_one_way,
         "nearest_station_system": nearest_system.name,
-        "nearest_station_distance": round(nearest_distance / 10.0, 1),
+        "nearest_station_distance": dist_ly,
         "cheapest_reachable_jump_fuel": cheapest_reachable_jump_fuel,
         "cheapest_reachable_system": cheapest_reachable_name,
         "stranded": stranded,
