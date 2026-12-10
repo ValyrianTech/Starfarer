@@ -3940,7 +3940,7 @@ class TestFuelWarningSystem:
         current_sys.has_trading_station = False
         other = next(s for s in state.systems.values() if s.id != current_sys.id)
         other.has_trading_station = True
-        other.x = current_sys.x + 100
+        other.x = current_sys.x + 40
         other.y = current_sys.y
         state.ship.fuel = 3
         GAME_STORE[game_id] = state
@@ -3965,9 +3965,9 @@ class TestFuelWarningSystem:
         current_sys.has_trading_station = False
         other = next(s for s in state.systems.values() if s.id != current_sys.id)
         other.has_trading_station = True
-        other.x = current_sys.x + 100
+        other.x = current_sys.x + 40
         other.y = current_sys.y
-        state.ship.fuel = 20
+        state.ship.fuel = 10
         GAME_STORE[game_id] = state
         game_save(state)
 
@@ -3990,9 +3990,9 @@ class TestFuelWarningSystem:
         current_sys.has_trading_station = False
         other = next(s for s in state.systems.values() if s.id != current_sys.id)
         other.has_trading_station = True
-        other.x = current_sys.x + 100
+        other.x = current_sys.x + 40
         other.y = current_sys.y
-        state.ship.fuel = 40
+        state.ship.fuel = 20
         GAME_STORE[game_id] = state
         game_save(state)
 
@@ -4015,9 +4015,9 @@ class TestFuelWarningSystem:
         current_sys.has_trading_station = False
         other = next(s for s in state.systems.values() if s.id != current_sys.id)
         other.has_trading_station = True
-        other.x = current_sys.x + 100
+        other.x = current_sys.x + 40
         other.y = current_sys.y
-        state.ship.fuel = 70
+        state.ship.fuel = 40
         GAME_STORE[game_id] = state
         game_save(state)
 
@@ -4152,6 +4152,91 @@ class TestFuelWarningSystem:
         assert fs["fuel_for_one_way"] == 0
         assert fs["fuel_for_round_trip"] == 0
         assert fs["nearest_station_system"] == current_sys.name
+
+
+class TestFuelStatusCanonicalMath:
+    """Direct unit tests for get_fuel_status canonical fuel math."""
+
+    @pytest.mark.parametrize("dist", [5, 12, 25, 40, 96])
+    def test_fuel_for_one_way_matches_canonical_helper(self, dist: float) -> None:
+        from backend.fuel import get_fuel_status
+        from backend.game.engine import jump_distance_ly, jump_fuel_cost
+        state = new_game(seed=42)
+        current = state.get_current_system()
+        assert current is not None
+        for sys_data in state.systems.values():
+            sys_data.has_trading_station = False
+        other = next(s for s in state.systems.values() if s.id != current.id)
+        other.has_trading_station = True
+        state.ship.jump_range = 100
+        other.x = current.x + dist
+        other.y = current.y
+        fs = get_fuel_status(state, state.systems)
+        expected_dist_ly = jump_distance_ly(dist)
+        assert fs["nearest_station_distance"] == expected_dist_ly
+        assert fs["fuel_for_one_way"] == jump_fuel_cost(expected_dist_ly)
+        assert fs["fuel_for_round_trip"] == jump_fuel_cost(expected_dist_ly) * 2
+
+    def test_fuel_status_divergent_rounding_case(self) -> None:
+        from backend.fuel import get_fuel_status
+        state = new_game(seed=42)
+        current = state.get_current_system()
+        assert current is not None
+        for sys_data in state.systems.values():
+            sys_data.has_trading_station = False
+        other = next(s for s in state.systems.values() if s.id != current.id)
+        other.has_trading_station = True
+        state.ship.jump_range = 100
+        other.x = current.x + 9.6
+        other.y = current.y
+        fs = get_fuel_status(state, state.systems)
+        assert fs["fuel_for_one_way"] == 3
+
+    def test_fuel_status_out_of_range_station_is_unknown(self) -> None:
+        from backend.fuel import get_fuel_status
+        state = new_game(seed=42)
+        current = state.get_current_system()
+        assert current is not None
+        for sys_data in state.systems.values():
+            sys_data.has_trading_station = False
+        other = next(s for s in state.systems.values() if s.id != current.id)
+        other.has_trading_station = True
+        other.x = current.x + 100
+        other.y = current.y
+        state.ship.jump_range = 4
+        fs = get_fuel_status(state, state.systems)
+        assert fs["level"] == "unknown"
+        assert fs["nearest_station_system"] is None
+        assert fs["nearest_station_distance"] == 0.0
+        assert fs["fuel_for_one_way"] == 0
+        assert fs["fuel_for_round_trip"] == 0
+        assert fs["message"] == "No trading station within jump range"
+
+    def test_fuel_status_picks_nearest_reachable_not_nearest_overall(self) -> None:
+        from backend.fuel import get_fuel_status
+        from backend.game.engine import jump_distance_ly, jump_fuel_cost
+        state = new_game(seed=42)
+        current = state.get_current_system()
+        assert current is not None
+        for sys_data in state.systems.values():
+            sys_data.has_trading_station = False
+        others = [s for s in state.systems.values() if s.id != current.id]
+        assert len(others) >= 2
+        unreachable = others[0]
+        reachable = others[1]
+        unreachable.has_trading_station = True
+        reachable.has_trading_station = True
+        state.ship.jump_range = 4
+        unreachable.x = current.x + 100
+        unreachable.y = current.y
+        reachable.x = current.x + 40
+        reachable.y = current.y
+        fs = get_fuel_status(state, state.systems)
+        assert fs["nearest_station_system"] == reachable.name
+        expected_dist_ly = jump_distance_ly(40)
+        assert fs["nearest_station_distance"] == expected_dist_ly
+        assert fs["fuel_for_one_way"] == jump_fuel_cost(expected_dist_ly)
+        assert fs["fuel_for_round_trip"] == jump_fuel_cost(expected_dist_ly) * 2
 
 
 class TestRecoveryOptions:
