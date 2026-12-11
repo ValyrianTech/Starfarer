@@ -377,7 +377,7 @@ Content-Type: application/json
 
 ### 4.3 Fuel Warning Levels
 
-The full game state response (`GET /api/game/{id}`) includes a `fuel_status` field that evaluates your fuel level relative to the nearest trading station:
+The full game state response (`GET /api/game/{id}`) includes a `fuel_status` field that evaluates your fuel level relative to the nearest trading station that is within your ship's jump range (stations farther than jump range are ignored when picking the "nearest" station):
 
 | Level | Meaning |
 |-------|---------|
@@ -385,7 +385,7 @@ The full game state response (`GET /api/game/{id}`) includes a `fuel_status` fie
 | `yellow` | Enough fuel to reach the nearest station one-way, but not enough for a round trip |
 | `red` | Insufficient fuel to reach the nearest station |
 | `critical` | Fuel reserves nearly depleted (below 5 units) |
-| `unknown` | No trading stations found in known space |
+| `unknown` | No eligible station: either `No trading stations in known space` (no trading stations at all) or `No trading station within jump range` (trading stations exist but none are within jump range) |
 
 The `fuel_status` object includes:
 - `level` — warning level string
@@ -393,8 +393,8 @@ The `fuel_status` object includes:
 - `current_fuel` — current fuel amount
 - `fuel_for_one_way` — fuel needed for a one-way trip to the nearest station
 - `fuel_for_round_trip` — fuel needed for a round trip to the nearest station
-- `nearest_station_system` — name of the nearest system with a trading station
-- `nearest_station_distance` — distance to the nearest station in light-years
+- `nearest_station_system` — name of the nearest in-range system with a trading station
+- `nearest_station_distance` — distance to the nearest in-range station in light-years
 - `cheapest_reachable_jump_fuel` — fuel cost of the cheapest jump to any system within jump range (`null` if none)
 - `cheapest_reachable_system` — name of the system reached by the cheapest jump (`null` if none)
 - `stranded` — whether the ship is effectively stranded (cannot afford any jump from its current position)
