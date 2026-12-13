@@ -215,9 +215,7 @@ def _multi_hop_frontier(game_state: GameState, systems: dict[str, StarSystem]) -
         for entry in get_nearby_systems(game_state)
         if not entry["visited"] and entry["distance_ly"] <= game_state.ship.jump_range
     ]
-    if single_hop_unvisited:
-        return False
-    return True
+    return not single_hop_unvisited
 
 
 # ---------------------------------------------------------------------------
