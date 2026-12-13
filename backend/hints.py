@@ -10,7 +10,11 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from backend.fuel import get_fuel_status
-from backend.game.engine import is_effectively_stranded
+from backend.game.engine import (
+    compute_multihop_reachability,
+    get_nearby_systems,
+    is_effectively_stranded,
+)
 from backend.missions import get_missions_summary
 from backend.models.game_state import GameState
 from backend.models.system import StarSystem
@@ -193,6 +197,29 @@ def _mission_high_tier(game_state: GameState, systems: dict[str, StarSystem]) ->
     return summary.get("highest_tier", 0) >= 2
 
 
+def _multi_hop_frontier(game_state: GameState, systems: dict[str, StarSystem]) -> bool:
+    """No single-hop unvisited neighbour, but unvisited systems lie a few jumps away.
+
+    Fires only when every system within a single jump of the current system
+    has already been visited, yet an unvisited system remains reachable via a
+    multi-jump route (``nearest_unvisited_hops > 1``).
+    """
+    if game_state.get_current_system() is None:
+        return False
+    reach = compute_multihop_reachability(game_state)
+    hops = reach["nearest_unvisited_hops"]
+    if hops is None or hops <= 1:
+        return False
+    single_hop_unvisited = [
+        entry
+        for entry in get_nearby_systems(game_state)
+        if not entry["visited"] and entry["distance_ly"] <= game_state.ship.jump_range
+    ]
+    if single_hop_unvisited:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Hint definitions — ordered by priority (highest first)
 # ---------------------------------------------------------------------------
@@ -287,6 +314,14 @@ HINT_DEFINITIONS: list[Hint] = [
         priority=8,
     ),
     Hint(
+        hint_id="multi_hop_frontier",
+        severity="info",
+        message_template="Your nearest unexplored system is {hops} jumps away — use a multi-jump route; the map's distance_ly only shows single hops.",
+        condition=_multi_hop_frontier,
+        command=None,
+        priority=7,
+    ),
+    Hint(
         hint_id="first_crisis",
         severity="tip",
         message_template="Crisis events require immediate action. Each choice has different costs — choose wisely.",
@@ -301,11 +336,13 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
     """Format a hint message template with dynamic values.
 
     Substitutes ``{nearest_station}`` and ``{distance}`` placeholders in the
-    template string using the current fuel status information. If the template
-    contains neither placeholder, it is returned unchanged.
+    template string using the current fuel status information, and ``{hops}``
+    using the multi-hop reachability distance. If the template contains no
+    placeholder, it is returned unchanged.
 
     :param template: The hint message template string, which may contain
-        ``{nearest_station}`` and/or ``{distance}`` format placeholders.
+        ``{nearest_station}``, ``{distance}`` and/or ``{hops}`` format
+        placeholders.
     :type template: str
     :param game_state: The current game state.
     :type game_state: GameState
@@ -314,6 +351,12 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
     :returns: The formatted message string with placeholders replaced.
     :rtype: str
     """
+    if "{hops}" in template:
+        reach = compute_multihop_reachability(game_state)
+        hops = reach["nearest_unvisited_hops"]
+        if hops is None:
+            hops = 0
+        template = template.format(hops=hops)
     if "{nearest_station}" in template or "{distance}" in template:
         fuel_status = get_fuel_status(game_state, systems)
         nearest = fuel_status.get("nearest_station_system")

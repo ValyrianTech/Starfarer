@@ -132,6 +132,8 @@ Returns all systems sorted by distance. Each entry includes:
 - `fuel_cost` — fuel required for jump
 - `reachable` — whether you have enough fuel AND jump range
 
+The response also includes three top-level fields describing the multi-jump reachable frontier from the origin: `nearest_unvisited_hops` (int — the number of in-range jumps to the closest unvisited system reachable via *any* chain of in-range jumps, or `null` if none is reachable), `nearest_unvisited_system_id` (string — the id of that closest unvisited system, or `null`), and `reachable_unvisited_count` (int — the number of unvisited systems in the full multi-jump reachable component). Note that each entry's `distance_ly` is a **single-hop** distance from the origin, *not* the total travel distance: a multi-hop route may reach a system even when it does not appear reachable in one hop. When you have no single-hop unvisited neighbour but an unvisited system exists a few jumps away, the `hints` array in the state response (`GET /api/game/{game_id}`) surfaces a `multi_hop_frontier` hint telling you the nearest unexplored system is `N` jumps away.
+
 Optionally pass `?from=<system_id>` to measure distances and fuel costs from a system other than your current one — useful for planning a multi-jump route.
 
 ```http
@@ -970,7 +972,7 @@ All endpoints that access a specific game (mutating and read-only GET) accept th
 | POST | `/api/game/{id}/trade/bulk-sell` | Sell multiple discoveries |
 | GET | `/api/game/{id}/upgrades` | Upgrade options |
 | POST | `/api/game/{id}/upgrade` | Purchase upgrade |
-| GET | `/api/game/{id}/nearby?from={sid}` | Nearby systems (optionally measured from `from` system; unknown `from` → HTTP 422) |
+| GET | `/api/game/{id}/nearby?from={sid}` | Nearby systems (optionally measured from `from` system; unknown `from` → HTTP 422); also returns multi-hop frontier fields `nearest_unvisited_hops`, `nearest_unvisited_system_id`, `reachable_unvisited_count` |
 | GET | `/api/game/{id}/factions` | List all factions |
 | GET | `/api/game/{id}/faction/{fid}` | Single faction detail |
 | POST | `/api/game/{id}/faction/{fid}/mission` | Accept a tiered faction mission (costs deducted and rewards awarded on completion) |

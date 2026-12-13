@@ -39,6 +39,7 @@ from backend.fuel import get_fuel_status
 from backend.game.engine import (
     activate_distress_beacon,
     can_jump,
+    compute_multihop_reachability,
     emergency_craft,
     explore_surface,
     get_nearby_systems,
@@ -1598,11 +1599,15 @@ def api_nearby(
             raise HTTPException(status_code=404, detail="Game not found")
         if from_sys is not None and from_sys not in state.systems:
             raise HTTPException(status_code=422, detail=f"Unknown origin system: {from_sys}")
+        reach = compute_multihop_reachability(state, from_system_id=from_sys)
         return {
             "nearby": get_nearby_systems(state, from_system_id=from_sys),
             "current_system_id": state.ship.current_system_id,
             "jump_range": state.ship.jump_range,
             "fuel": state.ship.fuel,
+            "nearest_unvisited_hops": reach["nearest_unvisited_hops"],
+            "nearest_unvisited_system_id": reach["nearest_unvisited_system_id"],
+            "reachable_unvisited_count": reach["reachable_unvisited_count"],
         }
 
 

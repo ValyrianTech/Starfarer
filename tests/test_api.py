@@ -904,6 +904,18 @@ class TestAPIAdvancedFlow:
         assert "jump_range" in data
         assert "fuel" in data
 
+    def test_nearby_endpoint_multihop_fields(self) -> None:
+        """Nearby endpoint should also return multi-hop reachability fields."""
+        resp = client.post("/api/game/new", json={"seed": 42})
+        game_id = resp.json()["game_id"]
+        resp = client.get(f"/api/game/{game_id}/nearby")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "nearest_unvisited_hops" in data
+        assert "nearest_unvisited_system_id" in data
+        assert "reachable_unvisited_count" in data
+        assert isinstance(data["reachable_unvisited_count"], int)
+
     def test_save_endpoint(self) -> None:
         """Save endpoint should return success."""
         resp = client.post("/api/game/new", json={"seed": 42, "game_id": "save-test-gid"})
