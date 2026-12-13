@@ -43,6 +43,7 @@ from backend.game.engine import (
     activate_distress_beacon,
     can_jump,
     cheapest_reachable_fuel_cost,
+    compute_multihop_reachability,
     emergency_craft,
     exploration_value_multiplier,
     explore_surface,
@@ -88,6 +89,7 @@ from backend.generation.events import (
 )
 from backend.models.discovery import Discovery, LoreFragment
 from backend.models.game_state import GameState
+from backend.models.ship import Ship
 from backend.models.system import Body, StarSystem
 from backend.utils import deterministic_hash
 
@@ -265,6 +267,87 @@ class TestNavigation:
             _ = perform_jump(state, target, cost)
             assert state.ship.current_system_id == target.id
             assert state.ship.fuel < 80
+
+
+def _make_reachability_system(sid: str, x: float, y: float, visited: bool = False) -> StarSystem:
+    return StarSystem(
+        id=sid,
+        name=sid,
+        x=x,
+        y=y,
+        star_type="G",
+        star_color="#ffffff",
+        phenomenon="none",
+        phenomenon_desc="",
+        visited=visited,
+    )
+
+
+def _make_reachability_state(current_id: str, systems: dict, jump_range: int = 6) -> GameState:
+    ship = Ship(current_system_id=current_id, jump_range=jump_range)
+    return GameState(id="reachability-gid", seed=1, ship=ship, systems=systems)
+
+
+class TestComputeMultihopReachability:
+    def test_no_current_system_returns_none(self) -> None:
+        state = new_game(seed=42)
+        state.ship.current_system_id = "nonexistent"
+        result = compute_multihop_reachability(state)
+        assert result == {
+            "nearest_unvisited_hops": None,
+            "nearest_unvisited_system_id": None,
+            "reachable_unvisited_count": 0,
+        }
+
+    def test_frontier_two_hops_away(self) -> None:
+        systems = {
+            "origin": _make_reachability_system("origin", 0, 0, visited=True),
+            "a": _make_reachability_system("a", 0, 40, visited=True),
+            "b": _make_reachability_system("b", 40, 0, visited=True),
+            "c": _make_reachability_system("c", 0, 80, visited=False),
+            "d": _make_reachability_system("d", 80, 0, visited=False),
+        }
+        state = _make_reachability_state("origin", systems, jump_range=6)
+        result = compute_multihop_reachability(state)
+        assert result["nearest_unvisited_hops"] == 2
+        assert result["nearest_unvisited_system_id"] == "c"
+        assert result["reachable_unvisited_count"] == 2
+
+    def test_all_visited_returns_none_and_zero(self) -> None:
+        systems = {
+            "origin": _make_reachability_system("origin", 0, 0, visited=True),
+            "a": _make_reachability_system("a", 0, 40, visited=True),
+            "c": _make_reachability_system("c", 0, 80, visited=True),
+        }
+        state = _make_reachability_state("origin", systems, jump_range=6)
+        result = compute_multihop_reachability(state)
+        assert result["nearest_unvisited_hops"] is None
+        assert result["nearest_unvisited_system_id"] is None
+        assert result["reachable_unvisited_count"] == 0
+
+    def test_from_system_id_origin(self) -> None:
+        systems = {
+            "origin": _make_reachability_system("origin", 0, 0, visited=True),
+            "a": _make_reachability_system("a", 0, 40, visited=True),
+            "c": _make_reachability_system("c", 0, 80, visited=False),
+        }
+        state = _make_reachability_state("origin", systems, jump_range=6)
+        result = compute_multihop_reachability(state, from_system_id="a")
+        assert result["nearest_unvisited_hops"] == 1
+        assert result["nearest_unvisited_system_id"] == "c"
+        assert result["reachable_unvisited_count"] == 1
+
+    def test_unknown_from_system_id_falls_back(self) -> None:
+        systems = {
+            "origin": _make_reachability_system("origin", 0, 0, visited=True),
+            "a": _make_reachability_system("a", 0, 40, visited=True),
+            "c": _make_reachability_system("c", 0, 80, visited=False),
+        }
+        state = _make_reachability_state("origin", systems, jump_range=6)
+        result = compute_multihop_reachability(state, from_system_id="nope")
+        assert result["nearest_unvisited_hops"] == 2
+        assert result["nearest_unvisited_system_id"] == "c"
+        assert result["reachable_unvisited_count"] == 1
 
 
 class TestTradingAndUpgrades:

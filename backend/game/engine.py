@@ -8,6 +8,7 @@ landing, surface exploration, and nearby system discovery.
 import logging
 import random
 import uuid
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -518,6 +519,74 @@ def get_nearby_systems(state: GameState, from_system_id: str | None = None) -> l
         })
     nearby.sort(key=lambda s: s["distance_ly"])
     return nearby
+
+
+def compute_multihop_reachability(state: GameState, from_system_id: str | None = None) -> dict:
+    """Compute multi-hop reachability of unvisited systems from an origin.
+
+    Builds an unweighted jump graph over all systems in ``state.systems``
+    where an edge connects two distinct systems when their rounded
+    light-year distance is within the ship's jump range (fuel is ignored —
+    a multi-hop route may refuel along the way), then performs a breadth-
+    first search from the origin system. Returns the nearest unvisited
+    system by hop count, its id, and the total count of unvisited systems
+    in the reachable component.
+
+    :param state: The current game state.
+    :type state: GameState
+    :param from_system_id: Optional system ID to use as the origin; defaults
+        to the ship's current system (falling back to the current system when
+        the given id is unknown).
+    :type from_system_id: str | None
+    :returns: A dict with ``nearest_unvisited_hops``,
+        ``nearest_unvisited_system_id``, and ``reachable_unvisited_count``.
+    :rtype: dict
+    """
+    ship = state.ship
+    if from_system_id is not None and from_system_id in state.systems:
+        origin: StarSystem | None = state.systems[from_system_id]
+    else:
+        origin = state.get_current_system()
+    if origin is None:
+        return {
+            "nearest_unvisited_hops": None,
+            "nearest_unvisited_system_id": None,
+            "reachable_unvisited_count": 0,
+        }
+
+    distances: dict[str, int] = {origin.id: 0}
+    queue: deque[str] = deque([origin.id])
+    while queue:
+        current_id = queue.popleft()
+        current_sys = state.systems[current_id]
+        for other_id, other_sys in state.systems.items():
+            if other_id == current_id:
+                continue
+            if other_id in distances:
+                continue
+            dist_ly = jump_distance_ly(distance_between(current_sys, other_sys))
+            if dist_ly <= ship.jump_range:
+                distances[other_id] = distances[current_id] + 1
+                queue.append(other_id)
+
+    nearest_unvisited_hops: int | None = None
+    nearest_unvisited_system_id: str | None = None
+    reachable_unvisited_count = 0
+    for sys_id, hop in distances.items():
+        if sys_id == origin.id:
+            continue
+        if state.systems[sys_id].visited:
+            continue
+        reachable_unvisited_count += 1
+        if nearest_unvisited_hops is None or hop < nearest_unvisited_hops:
+            nearest_unvisited_hops = hop
+            nearest_unvisited_system_id = sys_id
+
+    return {
+        "nearest_unvisited_hops": nearest_unvisited_hops,
+        "nearest_unvisited_system_id": nearest_unvisited_system_id,
+        "reachable_unvisited_count": reachable_unvisited_count,
+    }
 
 
 def land_on_body(state: GameState, body_id: str) -> tuple[bool, str]:
