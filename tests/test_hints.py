@@ -629,6 +629,32 @@ class TestMessageFormatting:
             )
         assert msg == "Nearest unexplored: 0 jumps"
 
+    def test_format_hops_with_station_and_distance(self) -> None:
+        state = _make_game()
+        with (
+            patch(
+                "backend.hints.compute_multihop_reachability",
+                return_value={
+                    "nearest_unvisited_hops": 3,
+                    "nearest_unvisited_system_id": "sys_x",
+                    "reachable_unvisited_count": 2,
+                },
+            ),
+            patch(
+                "backend.hints.get_fuel_status",
+                return_value={
+                    "nearest_station_system": "Sol",
+                    "nearest_station_distance": 12.5,
+                },
+            ),
+        ):
+            msg = _format_message(
+                "{hops} jumps; station {nearest_station} at {distance} LY",
+                state,
+                state.systems,
+            )
+        assert msg == "3 jumps; station Sol at 12.5 LY"
+
 
 class TestMultiHopFrontierHint:
     def test_multi_hop_frontier_triggers(self) -> None:
