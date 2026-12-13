@@ -11,7 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.database import _opaque_entry_id, init_db
-from backend.game.engine import compute_multihop_reachability, get_nearby_systems, land_on_body
+from backend.game.engine import (
+    compute_multihop_reachability,
+    get_nearby_systems,
+    land_on_body,
+)
 from backend.game.manager import GAME_STORE, game_save, new_game
 from backend.game.trading import perform_bulk_sell, purchase_upgrade
 from backend.main import app
