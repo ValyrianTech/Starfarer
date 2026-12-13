@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.database import _opaque_entry_id, init_db
-from backend.game.engine import get_nearby_systems, land_on_body
+from backend.game.engine import compute_multihop_reachability, get_nearby_systems, land_on_body
 from backend.game.manager import GAME_STORE, game_save, new_game
 from backend.game.trading import perform_bulk_sell, purchase_upgrade
 from backend.main import app
@@ -903,6 +903,28 @@ class TestAPIAdvancedFlow:
         assert "current_system_id" in data
         assert "jump_range" in data
         assert "fuel" in data
+
+    def test_nearby_endpoint_multihop_fields(self) -> None:
+        """Nearby endpoint should return multi-hop reachability fields matching the engine's computation."""
+        resp = client.post("/api/game/new", json={"seed": 42})
+        game_id = resp.json()["game_id"]
+        resp = client.get(f"/api/game/{game_id}/nearby")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        expected = compute_multihop_reachability(GAME_STORE[game_id])
+        assert data["nearest_unvisited_hops"] == expected["nearest_unvisited_hops"]
+        assert data["nearest_unvisited_system_id"] == expected["nearest_unvisited_system_id"]
+        assert data["reachable_unvisited_count"] == expected["reachable_unvisited_count"]
+
+        assert data["nearest_unvisited_hops"] == 1
+        assert isinstance(data["nearest_unvisited_hops"], int)
+        assert data["reachable_unvisited_count"] > 0
+        assert isinstance(data["reachable_unvisited_count"], int)
+
+        state = GAME_STORE[game_id]
+        assert data["nearest_unvisited_system_id"] in state.systems
+        assert data["nearest_unvisited_system_id"] != state.ship.current_system_id
 
     def test_save_endpoint(self) -> None:
         """Save endpoint should return success."""

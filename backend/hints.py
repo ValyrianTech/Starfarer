@@ -10,7 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from backend.fuel import get_fuel_status
-from backend.game.engine import is_effectively_stranded
+from backend.game.engine import (
+    compute_multihop_reachability,
+    is_effectively_stranded,
+)
 from backend.missions import get_missions_summary
 from backend.models.game_state import GameState
 from backend.models.system import StarSystem
@@ -193,6 +196,34 @@ def _mission_high_tier(game_state: GameState, systems: dict[str, StarSystem]) ->
     return summary.get("highest_tier", 0) >= 2
 
 
+def _multi_hop_frontier(game_state: GameState, systems: dict[str, StarSystem]) -> bool:
+    """No single-hop unvisited neighbour, but unvisited systems lie a few jumps away.
+
+    Fires only when every system within a single jump of the current system
+    has already been visited, yet an unvisited system remains reachable via a
+    multi-jump route (``nearest_unvisited_hops > 1``).
+
+    The ``nearest_unvisited_hops > 1`` condition alone is sufficient because
+    ``compute_multihop_reachability`` builds the same single-jump graph used to
+    detect a one-hop neighbour: its first BFS hop corresponds exactly to the
+    single-jump neighbourhood over the same jump-range graph (edges where
+    ``jump_distance_ly(distance) <= ship.jump_range``). A hop count of 1 would
+    mean an unvisited system is reachable in a single jump, so once we know
+    ``hops > 1`` there is by definition no unvisited single-hop neighbour and
+    no additional neighbourhood check is needed.
+
+    The ``{hops}`` placeholder in the hint's message is always a real positive
+    integer when this condition fires; ``_format_message`` only falls back to
+    the human-readable placeholder ``"several"`` for the ``None`` case, which
+    cannot occur here because the condition requires ``hops > 1``.
+    """
+    if game_state.get_current_system() is None:
+        return False
+    reach = compute_multihop_reachability(game_state)
+    hops = reach["nearest_unvisited_hops"]
+    return hops is not None and hops > 1
+
+
 # ---------------------------------------------------------------------------
 # Hint definitions — ordered by priority (highest first)
 # ---------------------------------------------------------------------------
@@ -287,6 +318,14 @@ HINT_DEFINITIONS: list[Hint] = [
         priority=8,
     ),
     Hint(
+        hint_id="multi_hop_frontier",
+        severity="info",
+        message_template="Your nearest unexplored system is {hops} jumps away — use a multi-jump route; the map's distance_ly only shows single hops.",
+        condition=_multi_hop_frontier,
+        command=None,
+        priority=7,
+    ),
+    Hint(
         hint_id="first_crisis",
         severity="tip",
         message_template="Crisis events require immediate action. Each choice has different costs — choose wisely.",
@@ -301,11 +340,14 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
     """Format a hint message template with dynamic values.
 
     Substitutes ``{nearest_station}`` and ``{distance}`` placeholders in the
-    template string using the current fuel status information. If the template
-    contains neither placeholder, it is returned unchanged.
+    template string using the current fuel status information, and ``{hops}``
+    using the multi-hop reachability distance (defaulting to the placeholder
+    string ``"several"`` when the distance is ``None``). If the template
+    contains no placeholder, it is returned unchanged.
 
     :param template: The hint message template string, which may contain
-        ``{nearest_station}`` and/or ``{distance}`` format placeholders.
+        ``{nearest_station}``, ``{distance}`` and/or ``{hops}`` format
+        placeholders.
     :type template: str
     :param game_state: The current game state.
     :type game_state: GameState
@@ -314,13 +356,23 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
     :returns: The formatted message string with placeholders replaced.
     :rtype: str
     """
+    values: dict = {}
+    if "{hops}" in template:
+        reach = compute_multihop_reachability(game_state)
+        hops = reach["nearest_unvisited_hops"]
+        if hops is None:
+            hops = "several"
+        values["hops"] = hops
     if "{nearest_station}" in template or "{distance}" in template:
         fuel_status = get_fuel_status(game_state, systems)
         nearest = fuel_status.get("nearest_station_system")
         if nearest is None:
             nearest = "Unknown"
         distance = fuel_status.get("nearest_station_distance", 0.0)
-        return template.format(nearest_station=nearest, distance=distance)
+        values["nearest_station"] = nearest
+        values["distance"] = distance
+    if values:
+        return template.format(**values)
     return template
 
 

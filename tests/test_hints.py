@@ -23,6 +23,7 @@ from backend.hints import (
     _fuel_zero,
     _hull_low,
     _morale_low,
+    _multi_hop_frontier,
     get_contextual_hints,
 )
 from backend.main import app
@@ -593,6 +594,166 @@ class TestMessageFormatting:
             )
         assert "Unknown" in msg
         assert "None" not in msg
+
+    def test_format_hops(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 4,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 3,
+            },
+        ):
+            msg = _format_message(
+                "Your nearest unexplored system is {hops} jumps away",
+                state,
+                state.systems,
+            )
+        assert msg == "Your nearest unexplored system is 4 jumps away"
+
+    def test_format_hops_none_uses_placeholder(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": None,
+                "nearest_unvisited_system_id": None,
+                "reachable_unvisited_count": 0,
+            },
+        ):
+            msg = _format_message(
+                "Nearest unexplored: {hops} jumps",
+                state,
+                state.systems,
+            )
+        assert msg == "Nearest unexplored: several jumps"
+
+    def test_format_hops_with_station_and_distance(self) -> None:
+        state = _make_game()
+        with (
+            patch(
+                "backend.hints.compute_multihop_reachability",
+                return_value={
+                    "nearest_unvisited_hops": 3,
+                    "nearest_unvisited_system_id": "sys_x",
+                    "reachable_unvisited_count": 2,
+                },
+            ),
+            patch(
+                "backend.hints.get_fuel_status",
+                return_value={
+                    "nearest_station_system": "Sol",
+                    "nearest_station_distance": 12.5,
+                },
+            ),
+        ):
+            msg = _format_message(
+                "{hops} jumps; station {nearest_station} at {distance} LY",
+                state,
+                state.systems,
+            )
+        assert msg == "3 jumps; station Sol at 12.5 LY"
+
+
+class TestMultiHopFrontierHint:
+    def test_multi_hop_frontier_triggers(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 2,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 1,
+            },
+        ):
+            assert _multi_hop_frontier(state, state.systems) is True
+
+    def test_multi_hop_frontier_no_current_system(self) -> None:
+        state = _make_game()
+        state.ship.current_system_id = "nonexistent"
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 2,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 1,
+            },
+        ):
+            assert _multi_hop_frontier(state, state.systems) is False
+
+    def test_multi_hop_frontier_no_unvisited(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": None,
+                "nearest_unvisited_system_id": None,
+                "reachable_unvisited_count": 0,
+            },
+        ):
+            assert _multi_hop_frontier(state, state.systems) is False
+
+    def test_multi_hop_frontier_single_hop(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 1,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 1,
+            },
+        ):
+            assert _multi_hop_frontier(state, state.systems) is False
+
+    def test_multi_hop_frontier_hops_two_is_decisive(self) -> None:
+        """``nearest_unvisited_hops == 2`` is decisive on its own.
+
+        ``compute_multihop_reachability`` builds the same jump-range graph as
+        the single-hop neighbourhood, so a hop count greater than 1 already
+        proves no unvisited system is reachable in a single jump. The hint
+        fires directly on ``hops > 1`` without re-checking the neighbourhood.
+        """
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 2,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 1,
+            },
+        ):
+            assert _multi_hop_frontier(state, state.systems) is True
+
+    def test_multi_hop_frontier_hint_fires_in_context(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 3,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 2,
+            },
+        ):
+            hints = get_contextual_hints(state, state.systems)
+        assert any(h["id"] == "multi_hop_frontier" for h in hints)
+
+    def test_multi_hop_frontier_message_renders_correct_hop_number(self) -> None:
+        state = _make_game()
+        with patch(
+            "backend.hints.compute_multihop_reachability",
+            return_value={
+                "nearest_unvisited_hops": 3,
+                "nearest_unvisited_system_id": "sys_x",
+                "reachable_unvisited_count": 2,
+            },
+        ):
+            hints = get_contextual_hints(state, state.systems)
+        multi = next((h for h in hints if h["id"] == "multi_hop_frontier"), None)
+        assert multi is not None
+        assert multi["message"] == "Your nearest unexplored system is 3 jumps away — use a multi-jump route; the map's distance_ly only shows single hops."
+        assert "3 jumps away" in multi["message"]
+        assert "{hops}" not in multi["message"]
 
 
 class TestHintsInGameStateResponse:
