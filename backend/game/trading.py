@@ -69,7 +69,8 @@ def get_upgrade_info(ship: Ship) -> list[dict]:
     the absolute stat it feeds follows the invariant
     ``absolute stat = initial_stat + current_level`` (scanner:
     ``INITIAL_SCANNER`` 1 + current_level, so the maximum absolute stat is
-    5; hyperdrive: ``INITIAL_JUMP_RANGE`` 4 + current_level).
+    5; hyperdrive: ``INITIAL_JUMP_RANGE`` 6 + current_level, so the
+    maximum jump range is 11 (6 + 5 purchases)).
 
     ``can_upgrade`` means "below max level" (``current_level < max_level``)
     only. It does NOT reflect whether the ship can currently afford the
