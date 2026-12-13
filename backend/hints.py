@@ -349,19 +349,23 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
     :returns: The formatted message string with placeholders replaced.
     :rtype: str
     """
+    values: dict = {}
     if "{hops}" in template:
         reach = compute_multihop_reachability(game_state)
         hops = reach["nearest_unvisited_hops"]
         if hops is None:
             hops = 0
-        template = template.format(hops=hops)
+        values["hops"] = hops
     if "{nearest_station}" in template or "{distance}" in template:
         fuel_status = get_fuel_status(game_state, systems)
         nearest = fuel_status.get("nearest_station_system")
         if nearest is None:
             nearest = "Unknown"
         distance = fuel_status.get("nearest_station_distance", 0.0)
-        return template.format(nearest_station=nearest, distance=distance)
+        values["nearest_station"] = nearest
+        values["distance"] = distance
+    if values:
+        return template.format(**values)
     return template
 
 
