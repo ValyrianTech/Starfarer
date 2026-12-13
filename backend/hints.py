@@ -12,7 +12,6 @@ from collections.abc import Callable
 from backend.fuel import get_fuel_status
 from backend.game.engine import (
     compute_multihop_reachability,
-    get_nearby_systems,
     is_effectively_stranded,
 )
 from backend.missions import get_missions_summary
@@ -203,19 +202,21 @@ def _multi_hop_frontier(game_state: GameState, systems: dict[str, StarSystem]) -
     Fires only when every system within a single jump of the current system
     has already been visited, yet an unvisited system remains reachable via a
     multi-jump route (``nearest_unvisited_hops > 1``).
+
+    The ``nearest_unvisited_hops > 1`` condition alone is sufficient because
+    ``compute_multihop_reachability`` builds the same single-jump graph used to
+    detect a one-hop neighbour: its first BFS hop corresponds exactly to the
+    single-jump neighbourhood over the same jump-range graph (edges where
+    ``jump_distance_ly(distance) <= ship.jump_range``). A hop count of 1 would
+    mean an unvisited system is reachable in a single jump, so once we know
+    ``hops > 1`` there is by definition no unvisited single-hop neighbour and
+    no additional neighbourhood check is needed.
     """
     if game_state.get_current_system() is None:
         return False
     reach = compute_multihop_reachability(game_state)
     hops = reach["nearest_unvisited_hops"]
-    if hops is None or hops <= 1:
-        return False
-    single_hop_unvisited = [
-        entry
-        for entry in get_nearby_systems(game_state)
-        if not entry["visited"] and entry["distance_ly"] <= game_state.ship.jump_range
-    ]
-    return not single_hop_unvisited
+    return hops is not None and hops > 1
 
 
 # ---------------------------------------------------------------------------
