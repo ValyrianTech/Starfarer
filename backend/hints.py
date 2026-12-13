@@ -211,6 +211,11 @@ def _multi_hop_frontier(game_state: GameState, systems: dict[str, StarSystem]) -
     mean an unvisited system is reachable in a single jump, so once we know
     ``hops > 1`` there is by definition no unvisited single-hop neighbour and
     no additional neighbourhood check is needed.
+
+    The ``{hops}`` placeholder in the hint's message is always a real positive
+    integer when this condition fires; ``_format_message`` only falls back to
+    the human-readable placeholder ``"several"`` for the ``None`` case, which
+    cannot occur here because the condition requires ``hops > 1``.
     """
     if game_state.get_current_system() is None:
         return False
@@ -336,8 +341,9 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
 
     Substitutes ``{nearest_station}`` and ``{distance}`` placeholders in the
     template string using the current fuel status information, and ``{hops}``
-    using the multi-hop reachability distance. If the template contains no
-    placeholder, it is returned unchanged.
+    using the multi-hop reachability distance (defaulting to the placeholder
+    string ``"several"`` when the distance is ``None``). If the template
+    contains no placeholder, it is returned unchanged.
 
     :param template: The hint message template string, which may contain
         ``{nearest_station}``, ``{distance}`` and/or ``{hops}`` format
@@ -355,7 +361,7 @@ def _format_message(template: str, game_state: GameState, systems: dict[str, Sta
         reach = compute_multihop_reachability(game_state)
         hops = reach["nearest_unvisited_hops"]
         if hops is None:
-            hops = 0
+            hops = "several"
         values["hops"] = hops
     if "{nearest_station}" in template or "{distance}" in template:
         fuel_status = get_fuel_status(game_state, systems)

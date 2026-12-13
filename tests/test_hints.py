@@ -612,7 +612,7 @@ class TestMessageFormatting:
             )
         assert msg == "Your nearest unexplored system is 4 jumps away"
 
-    def test_format_hops_none_uses_zero(self) -> None:
+    def test_format_hops_none_uses_placeholder(self) -> None:
         state = _make_game()
         with patch(
             "backend.hints.compute_multihop_reachability",
@@ -627,7 +627,7 @@ class TestMessageFormatting:
                 state,
                 state.systems,
             )
-        assert msg == "Nearest unexplored: 0 jumps"
+        assert msg == "Nearest unexplored: several jumps"
 
     def test_format_hops_with_station_and_distance(self) -> None:
         state = _make_game()
