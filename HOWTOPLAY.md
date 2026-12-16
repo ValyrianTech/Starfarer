@@ -473,6 +473,8 @@ Content-Type: application/json
 { "action": "buy", "item": "fuel", "quantity": 10 }
 ```
 
+The fuel price breakdown includes a `Supply/demand:` line. A station's first visit reports `First-time visit` at a 0% modifier; once you have visited the station — by making any successful trade there, including buying fuel, selling a discovery, or bulk-selling — subsequent visits report `Well-supplied by traders` at −10%.
+
 ### Repair Hull
 
 ```http
@@ -537,6 +539,8 @@ Lore-linked discoveries (flagged `sellable: false`) cannot be sold. If every mat
 **Over-quantity entries:** If an entry requests more units than are available (for example, `{ "item": "artifact", "quantity": 5 }` when only 2 matching artifacts exist), that entry is rejected outright and none of its units are sold — the quantity is NOT clamped to what is available. An error is reported for that entry, but the other valid entries in the same request still sell, so the response remains a partial success.
 
 Returns the full game state plus a `trade_result` field with `sold_count`, `total_price`, `message` (a human-readable summary), and `errors` (a list of per-entry error strings). `errors` is an empty list on a fully successful sale and is populated on a partial failure, one string per failed entry. If every entry fails, the request still returns HTTP 400 with a `detail` string instead.
+
+Like a regular trade, a successful bulk sell records a station visit for the current system (activating the station's supply modifier for subsequent fuel price quotes).
 
 ---
 
