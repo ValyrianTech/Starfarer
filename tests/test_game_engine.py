@@ -1615,6 +1615,82 @@ class TestBulkSell:
         assert state.ship.credits > credits_before
         assert len(state.discoveries) == 0
 
+    def test_bulk_sell_records_station_visit(self) -> None:
+        """A successful bulk sell records a station visit for the current system."""
+        state = new_game(seed=42)
+        system = state.get_current_system()
+        assert system is not None
+        system.has_trading_station = True
+        assert system.id not in state.station_visits
+        state.discoveries.append(
+            Discovery(
+                id="bulk_sell_visit_1",
+                name="Common Ore",
+                category="mineral",
+                description="A common mineral",
+                lore_fragment_id=None,
+                value=100,
+            )
+        )
+        ok, _msg, _sold_count, _total_price, _errors = perform_bulk_sell(state, [{"item": "mineral", "quantity": 1}])
+        assert ok is True
+        assert state.station_visits.get(system.id, 0) == 1
+        state.discoveries.append(
+            Discovery(
+                id="bulk_sell_visit_2",
+                name="Rare Ore",
+                category="mineral",
+                description="A rare mineral",
+                lore_fragment_id=None,
+                value=100,
+            )
+        )
+        ok, _msg, _sold_count, _total_price, _errors = perform_bulk_sell(state, [{"item": "mineral", "quantity": 1}])
+        assert ok is True
+        assert state.station_visits.get(system.id, 0) == 2
+
+    def test_bulk_sell_failed_sale_does_not_record_station_visit(self) -> None:
+        """A bulk sell that sells nothing must not record a station visit."""
+        state = new_game(seed=42)
+        system = state.get_current_system()
+        assert system is not None
+        system.has_trading_station = True
+        assert system.id not in state.station_visits
+        state.discoveries.append(
+            Discovery(
+                id="bulk_sell_visit_fail",
+                name="Common Ore",
+                category="mineral",
+                description="A common mineral",
+                lore_fragment_id=None,
+                value=100,
+            )
+        )
+        ok, _msg, _sold_count, _total_price, _errors = perform_bulk_sell(state, [{"item": "nonexistent_category", "quantity": 1}])
+        assert ok is False
+        assert system.id not in state.station_visits
+
+    def test_bulk_sell_unlocks_well_supplied_fuel_discount(self) -> None:
+        """A successful bulk sell unlocks the well-supplied fuel supply modifier."""
+        state = new_game(seed=42)
+        system = state.get_current_system()
+        assert system is not None
+        system.has_trading_station = True
+        assert calculate_fuel_price(state, system)["supply_modifier"] == 0.0
+        state.discoveries.append(
+            Discovery(
+                id="bulk_sell_visit_discount",
+                name="Common Ore",
+                category="mineral",
+                description="A common mineral",
+                lore_fragment_id=None,
+                value=100,
+            )
+        )
+        ok, _msg, _sold_count, _total_price, _errors = perform_bulk_sell(state, [{"item": "mineral", "quantity": 1}])
+        assert ok is True
+        assert calculate_fuel_price(state, system)["supply_modifier"] == -0.10
+
     def test_bulk_sell_bool_quantity_rejected(self) -> None:
         """Passing quantity=True should be rejected with an error."""
         state = new_game(seed=42)
