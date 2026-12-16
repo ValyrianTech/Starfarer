@@ -589,6 +589,9 @@ def perform_bulk_sell(state: GameState, items: list[dict]) -> tuple[bool, str, i
 
     state.ship.credits += total_price
     state.sync_cargo()
+    # Parity with perform_trade: record the station visit so the fuel price
+    # model sees station_visits > 0 and applies the supply modifier.
+    state.record_station_visit(system.id)
     _apply_free_pilots_morale_bonus(state)
 
     log_msg = f"Bulk sold {sold_count} item(s) for {total_price} credits."
