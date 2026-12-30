@@ -1841,10 +1841,22 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
 
         missions = generate_missions(state, current_system, faction_id)
         if not missions:
+            # Defensive guard: only reached if mission generation produced no
+            # mission objects at all. Given the endpoint's earlier preconditions
+            # (faction exists, current star system exists, trading station
+            # exists, and faction_id equals the system's dominant faction),
+            # generate_missions is expected to always return at least the daily
+            # mission, so this branch is practically unreachable without
+            # patching and exists only as a safeguard.
             raise HTTPException(status_code=400, detail="No missions available from this faction")
 
         available = get_available_standard_missions(state, missions)
         if not available:
+            # Reachable 400 path: get_available_standard_missions returns an
+            # empty list whenever every generated standard mission has already
+            # been completed or accepted (the generated pool still contains the
+            # daily mission, so ``missions`` is non-empty while ``available`` is
+            # empty).
             raise HTTPException(status_code=400, detail=NO_AVAILABLE_MISSIONS_DETAIL)
 
         rng = seeded_random(

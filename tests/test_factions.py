@@ -21,6 +21,7 @@ from backend.game.manager import (
 from backend.game.trading import perform_bulk_sell, perform_trade
 from backend.generation.events import EVENT_TEMPLATES, _create_event, resolve_event
 from backend.main import app
+from backend.api.routes import NO_AVAILABLE_MISSIONS_DETAIL
 from backend.models.faction import (
     FACTION_DEFINITIONS,
     Faction,
@@ -926,6 +927,10 @@ class TestFactionAPI:
         assert data["daily_mission"] is None
 
     def test_faction_mission_no_missions_available(self) -> None:
+        # Exercises the defensive ``if not missions:`` guard by monkeypatching
+        # generate_missions to return an empty list; that branch is otherwise
+        # unreachable because mission generation always yields at least the
+        # daily mission.
         resp = client.post("/api/game/new", json={"seed": 42})
         game_id = resp.json()["game_id"]
         state = GAME_STORE.get(game_id)
@@ -3259,9 +3264,7 @@ class TestFactionMissionIdempotency:
             headers=headers,
         )
         assert resp.status_code == 400
-        assert resp.json()["detail"] == (
-            "No available missions - all missions have been completed or are already accepted"
-        )
+        assert resp.json()["detail"] == NO_AVAILABLE_MISSIONS_DETAIL
 
 
 class TestMissionSeedConsistency:
@@ -3552,9 +3555,7 @@ class TestMissionSeedConsistency:
 
         resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
         assert resp.status_code == 400, resp.json()
-        assert resp.json()["detail"] == (
-            "No available missions - all missions have been completed or are already accepted"
-        )
+        assert resp.json()["detail"] == NO_AVAILABLE_MISSIONS_DETAIL
 
         # Advance past the epoch boundary and refresh resources.
         state = GAME_STORE.get(game_id)
