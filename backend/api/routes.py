@@ -1875,7 +1875,15 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
         )
         drawn = rng.choice(standard_board)
 
-        if drawn.id in state.accepted_missions:
+        completed_ids = {c.get("mission_id") for c in state.completed_missions}
+        if drawn.id in completed_ids:
+            # A completed mission can never be re-accepted or returned; fall back
+            # to drawing from the remaining unspent missions. This check is
+            # evaluated before the accepted-mission check so that a mission
+            # present in *both* lists (legacy/corrupt save data) is never
+            # returned as accepted.
+            mission = rng.choice(available)
+        elif drawn.id in state.accepted_missions:
             # Idempotent re-accept: the deterministic first choice is already on
             # the player's accepted list, so return it as-is without inserting a
             # duplicate entry, logging, re-validating resources or saving.
@@ -1884,12 +1892,6 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
                 "mission": drawn.to_dict(),
                 "ship": state.ship.to_dict(),
             }
-
-        completed_ids = {c.get("mission_id") for c in state.completed_missions}
-        if drawn.id in completed_ids:
-            # A completed mission can never be re-accepted or returned; fall back
-            # to drawing from the remaining unspent missions.
-            mission = rng.choice(available)
         else:
             mission = drawn
 

@@ -3249,6 +3249,79 @@ class TestFactionMissionIdempotency:
         assert resp.status_code == 200
         assert resp.json()["mission"]["id"] != first_id
 
+    def test_completed_precedence_over_accepted(self) -> None:
+        """A mission in both completed and accepted lists is never returned.
+
+        Legacy/corrupt save data can leave a mission id in ``accepted_missions``
+        and ``completed_missions`` simultaneously. The completed check must win:
+        the deterministic first pick falls back to a remaining available mission
+        instead of being returned as "already accepted".
+        """
+        from backend.missions import FactionMission
+
+        gid, headers, state = self._make_game(
+            "faction-mission-completed-precedence"
+        )
+
+        mission_a = FactionMission(
+            id="mission_comp_prec_a",
+            faction_id="stellar_cartographers",
+            tier=2,
+            title="Mission A",
+            description="First standard mission.",
+            objective_type="courier",
+            objective_target="Station Alpha",
+            fuel_cost=5,
+            credit_cost=20,
+            credit_reward=100,
+            reputation_reward=10,
+        )
+        mission_b = FactionMission(
+            id="mission_comp_prec_b",
+            faction_id="stellar_cartographers",
+            tier=2,
+            title="Mission B",
+            description="Second standard mission.",
+            objective_type="delivery",
+            objective_target="Outpost Beta",
+            fuel_cost=5,
+            credit_cost=20,
+            credit_reward=100,
+            reputation_reward=10,
+        )
+
+        state.accepted_missions["mission_comp_prec_a"] = {
+            "faction_id": "stellar_cartographers",
+        }
+        state.completed_missions.append({
+            "mission_id": "mission_comp_prec_a",
+            "faction_id": "stellar_cartographers",
+            "title": "test",
+            "tier": 1,
+        })
+        GAME_STORE[gid] = state
+        game_save(state)
+
+        mock_rng = MagicMock()
+        mock_rng.choice.side_effect = lambda lst: lst[0]
+
+        with patch(
+            "backend.api.routes.generate_missions",
+            return_value=[mission_a, mission_b],
+        ), patch("backend.utils.seeded_random", return_value=mock_rng):
+            resp = client.post(
+                f"/api/game/{gid}/faction/stellar_cartographers/mission",
+                headers=headers,
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        # The sorted board's first id (mission_comp_prec_a) is completed (and
+        # also accepted); it must never be returned. The endpoint falls back to
+        # the remaining available mission.
+        assert data["mission"]["id"] == "mission_comp_prec_b"
+        assert data["mission"]["id"] != "mission_comp_prec_a"
+
     def test_all_accepted_still_returns_400(self) -> None:
         gid, headers, state = self._make_game("faction-mission-all-accepted-idem")
 
