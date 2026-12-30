@@ -331,11 +331,11 @@ class TestFactionAPI:
         GAME_STORE[game_id] = state
         game_save(state)
 
-        resp = client.post(f"/api/game/{game_id}/faction/void_traders/mission")
+        resp = client.post(f"/api/game/{game_id}/faction/stellar_cartographers/mission")
         assert resp.status_code == 200
         data = resp.json()
         assert data["mission"]["id"] in state.accepted_missions
-        assert state.get_faction_reputation("void_traders") == 0
+        assert state.get_faction_reputation("stellar_cartographers") == 0
 
     def test_faction_mission_accept_then_complete_flow(self) -> None:
         resp = client.post(
@@ -353,10 +353,10 @@ class TestFactionAPI:
         GAME_STORE[game_id] = state
         game_save(state)
 
-        rep_before = state.get_faction_reputation("void_traders")
+        rep_before = state.get_faction_reputation("stellar_cartographers")
         credits_before = state.ship.credits
 
-        resp = client.post(f"/api/game/{game_id}/faction/void_traders/mission")
+        resp = client.post(f"/api/game/{game_id}/faction/stellar_cartographers/mission")
         assert resp.status_code == 200
         data = resp.json()
         mission_id = data["mission"]["id"]
@@ -366,7 +366,7 @@ class TestFactionAPI:
         state = GAME_STORE.get(game_id)
         assert state is not None
         assert mission_id in state.accepted_missions
-        assert state.get_faction_reputation("void_traders") == rep_before
+        assert state.get_faction_reputation("stellar_cartographers") == rep_before
 
         resp = client.post(
             f"/api/game/{game_id}/missions/{mission_id}/complete",
@@ -380,8 +380,44 @@ class TestFactionAPI:
         assert any(
             c.get("mission_id") == mission_id for c in state.completed_missions
         )
-        assert state.get_faction_reputation("void_traders") > rep_before
+        assert state.get_faction_reputation("stellar_cartographers") > rep_before
         assert state.ship.credits == credits_before - credit_cost + credit_reward
+
+    def test_faction_mission_non_dominant_faction_rejected(self) -> None:
+        resp = client.post(
+            "/api/game/new",
+            json={"seed": 42, "game_id": "faction-mission-nondominant"},
+        )
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        resp = client.get(f"/api/game/{game_id}/missions")
+        assert resp.status_code == 200
+        missions_data = resp.json()
+        dominant_faction_id = missions_data["faction_id"]
+        listing_mission_ids = {m["id"] for m in missions_data["missions"]}
+        assert len(listing_mission_ids) > 0
+
+        other_faction_id = next(
+            fid for fid in FACTION_DEFINITIONS if fid != dominant_faction_id
+        )
+
+        resp = client.post(f"/api/game/{game_id}/faction/{other_faction_id}/mission")
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Mission faction is not present in this system"
+
+        resp = client.post(f"/api/game/{game_id}/faction/{dominant_faction_id}/mission")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["mission"]["id"] in listing_mission_ids
 
     def test_full_state_response_includes_factions(self) -> None:
         resp = client.post("/api/game/new", json={"seed": 42})
