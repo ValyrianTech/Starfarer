@@ -1794,7 +1794,12 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
     repeated accept of the picked mission: calling it again for the same
     board returns the already-accepted mission (with a 200 response)
     instead of accepting a second mission, so no duplicate entry is added
-    and nothing is deducted again. Completed missions are never returned.
+    and nothing is deducted again. This idempotency holds only for a
+    given board state: a reputation tier unlock or a mission-epoch
+    rollover (the board-refresh epoch is ``systems_visited // 3``)
+    regenerates the board with new mission ids, so a subsequent call
+    accepts a fresh mission rather than replaying the already-accepted
+    one. Completed missions are never returned.
     Clients that want to accept a specific mission should instead use
     ``POST /api/game/{game_id}/missions/{mission_id}/accept``.
 
