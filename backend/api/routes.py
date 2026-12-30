@@ -114,6 +114,10 @@ _new_game_rate_lock: Lock = Lock()
 _new_game_rate_entries: dict[str, list[float]] = {}
 _MAX_RATE_LIMIT_IPS = 4096
 
+NO_AVAILABLE_MISSIONS_DETAIL = (
+    "No available missions - all missions have been completed or are already accepted"
+)
+
 
 def _client_ip(request: Request) -> str:
     """Return the client IP address from the incoming request.
@@ -1777,13 +1781,15 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
     """Accept a faction mission to earn reputation with that faction.
 
     This endpoint is a convenience alias for the standard mission board:
-    it deterministically accepts one of the currently available standard
-    missions offered by the faction's board at the current system. The
-    choice is seeded from immutable state — the game seed, the current
-    system id, the faction id, and the coarse board-refresh epoch — so
-    repeated calls within an epoch pick the same first choice, and the
-    accepted mission always aligns with the board returned by
-    ``GET /api/game/{game_id}/missions``. Clients that want to accept a
+    it accepts one of the standard missions offered by the faction's board
+    at the current system. The pick is deterministic for a given board
+    state — the same board (same game seed, current system, faction, and
+    coarse board-refresh epoch) always yields the same first choice. The
+    endpoint is idempotent for a repeated accept of the picked mission:
+    calling it again for the same board returns the already-accepted
+    mission (with a 200 response) instead of accepting a second mission,
+    so no duplicate entry is added and nothing is deducted again.
+    Completed missions are never returned. Clients that want to accept a
     specific mission should instead use
     ``POST /api/game/{game_id}/missions/{mission_id}/accept``.
 
@@ -1826,14 +1832,41 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
 
         available = get_available_standard_missions(state, missions)
         if not available:
-            raise HTTPException(status_code=400, detail="No available missions - all missions have been completed or are already accepted")
+            raise HTTPException(status_code=400, detail=NO_AVAILABLE_MISSIONS_DETAIL)
 
-        epoch = _mission_epoch(state)
         rng = seeded_random(
-            _mission_seed(state.seed, current_system.id, faction_id, epoch),
+            _mission_seed(state.seed, current_system.id, faction_id, _mission_epoch(state)),
             "faction_mission",
         )
-        mission = rng.choice(available)
+
+        # Draw over the *full* standard board, sorted by mission id, rather than
+        # over the shrinking ``available`` list. The sorted board is a function of
+        # the game seed, system, faction and epoch alone, so for a given board
+        # state the seeded rng always draws the same first choice — the draw is
+        # independent of which missions have already been accepted/completed.
+        standard_board = sorted(
+            (m for m in missions if m.objective_type != "daily"),
+            key=lambda m: m.id,
+        )
+        drawn = rng.choice(standard_board)
+
+        if drawn.id in state.accepted_missions:
+            # Idempotent re-accept: the deterministic first choice is already on
+            # the player's accepted list, so return it as-is without inserting a
+            # duplicate entry, logging, re-validating resources or saving.
+            return {
+                "result": f"Mission '{drawn.title}' is already accepted.",
+                "mission": drawn.to_dict(),
+                "ship": state.ship.to_dict(),
+            }
+
+        completed_ids = {c.get("mission_id") for c in state.completed_missions}
+        if drawn.id in completed_ids:
+            # A completed mission can never be re-accepted or returned; fall back
+            # to drawing from the remaining unspent missions.
+            mission = rng.choice(available)
+        else:
+            mission = drawn
 
         if state.ship.fuel < mission.fuel_cost:
             raise HTTPException(
