@@ -1095,7 +1095,7 @@ class TestFactionAPI:
             )
 
         assert resp.status_code == 400
-        assert "No missions available" in resp.json()["detail"]
+        assert "No available missions" in resp.json()["detail"]
         assert current_system.id not in state.daily_missions_used
 
     def test_faction_mission_standard_only(self) -> None:
@@ -1849,6 +1849,68 @@ class TestFactionAPI:
         )
         assert resp.status_code == 400
         assert "Not enough credits" in resp.json()["detail"]
+
+
+class TestFactionMissionDeterminism:
+    @staticmethod
+    def _setup_game(seed: int, game_id: str) -> str:
+        resp = client.post("/api/game/new", json={"seed": seed, "game_id": game_id})
+        assert resp.status_code == 200
+        gid = resp.json()["game_id"]
+        state = GAME_STORE.get(gid)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[gid] = state
+        game_save(state)
+        return gid
+
+    def test_faction_mission_deterministic_across_games(self) -> None:
+        game_a = self._setup_game(42, "deterministic-a")
+        game_b = self._setup_game(42, "deterministic-b")
+
+        resp_a = client.post(f"/api/game/{game_a}/faction/stellar_cartographers/mission")
+        resp_b = client.post(f"/api/game/{game_b}/faction/stellar_cartographers/mission")
+
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        assert resp_a.json()["mission"]["id"] == resp_b.json()["mission"]["id"]
+
+    def test_faction_mission_ignores_log_entries(self) -> None:
+        game_a = self._setup_game(42, "log-independent-a")
+        game_b = self._setup_game(42, "log-independent-b")
+
+        state_b = GAME_STORE.get(game_b)
+        assert state_b is not None
+        for i in range(10):
+            state_b.add_log("faction", f"extra log entry {i}", category="system", title="Extra")
+        GAME_STORE[game_b] = state_b
+        game_save(state_b)
+
+        resp_a = client.post(f"/api/game/{game_a}/faction/stellar_cartographers/mission")
+        resp_b = client.post(f"/api/game/{game_b}/faction/stellar_cartographers/mission")
+
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        assert resp_a.json()["mission"]["id"] == resp_b.json()["mission"]["id"]
+
+    def test_faction_mission_board_alignment(self) -> None:
+        game_id = self._setup_game(42, "board-alignment")
+
+        resp = client.get(f"/api/game/{game_id}/missions")
+        assert resp.status_code == 200
+        missions_data = resp.json()
+        faction_id = missions_data["faction_id"]
+        board_ids = [m["id"] for m in missions_data["missions"]]
+        assert len(board_ids) > 0
+
+        resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
+        assert resp.status_code == 200
+        accepted_id = resp.json()["mission"]["id"]
+        assert accepted_id in board_ids
 
 
 class TestTradingFactionIntegration:
