@@ -1782,15 +1782,20 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
 
     This endpoint is a convenience alias for the standard mission board:
     it accepts one of the standard missions offered by the faction's board
-    at the current system. The pick is deterministic for a given board
-    state — the same board (same game seed, current system, faction, and
-    coarse board-refresh epoch) always yields the same first choice. The
-    endpoint is idempotent for a repeated accept of the picked mission:
-    calling it again for the same board returns the already-accepted
-    mission (with a 200 response) instead of accepting a second mission,
-    so no duplicate entry is added and nothing is deducted again.
-    Completed missions are never returned. Clients that want to accept a
-    specific mission should instead use
+    at the current system. The ``faction_id`` MUST be the current system's
+    dominant faction — the same faction advertised as ``faction_id`` by
+    ``GET /api/game/{game_id}/missions``. A different known faction id is
+    rejected with HTTP 400 ``Mission faction is not present in this
+    system``, so the mission returned here always aligns with the mission
+    board returned by ``GET /api/game/{game_id}/missions``. The pick is
+    deterministic for a given board state — the same board (same game
+    seed, current system, faction, and coarse board-refresh epoch) always
+    yields the same first choice. The endpoint is idempotent for a
+    repeated accept of the picked mission: calling it again for the same
+    board returns the already-accepted mission (with a 200 response)
+    instead of accepting a second mission, so no duplicate entry is added
+    and nothing is deducted again. Completed missions are never returned.
+    Clients that want to accept a specific mission should instead use
     ``POST /api/game/{game_id}/missions/{mission_id}/accept``.
 
     Costs and rewards scale with the player's reputation — higher
@@ -1808,7 +1813,8 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
         and ``ship`` status.
     :rtype: dict
     :raises HTTPException: 404 if the game or faction is not found; 400 if
-        the mission cannot be accepted.
+        the mission cannot be accepted or if ``faction_id`` is not the
+        current system's dominant faction.
     """
     _ensure_game_exists(game_id)
     with _locked(game_id):
@@ -1825,6 +1831,13 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
             raise HTTPException(status_code=400, detail="Not in a star system")
         if not current_system.has_trading_station:
             raise HTTPException(status_code=400, detail="No trading station in this system")
+
+        primary_faction_id = get_primary_faction_id(state, current_system)
+        if faction_id != primary_faction_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Mission faction is not present in this system",
+            )
 
         missions = generate_missions(state, current_system, faction_id)
         if not missions:
