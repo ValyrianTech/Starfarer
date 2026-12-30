@@ -3433,31 +3433,31 @@ class TestMissionSeedConsistency:
         assert listed_ids == expected_ids
 
     def test_mission_seed_stable_within_epoch(self) -> None:
-        from backend.missions import _mission_epoch, _mission_seed
+        from backend.missions import mission_epoch, mission_seed
 
         state = new_game(seed=42)
         state.systems_visited = 5  # epoch 1
-        assert _mission_epoch(state) == 1
-        a = _mission_seed(
-            state.seed, "sys_0000", "stellar_cartographers", _mission_epoch(state)
+        assert mission_epoch(state) == 1
+        a = mission_seed(
+            state.seed, "sys_0000", "stellar_cartographers", mission_epoch(state)
         )
-        b = _mission_seed(
-            state.seed, "sys_0000", "stellar_cartographers", _mission_epoch(state)
+        b = mission_seed(
+            state.seed, "sys_0000", "stellar_cartographers", mission_epoch(state)
         )
         assert a == b
 
     def test_mission_seed_differs_across_epochs(self) -> None:
-        from backend.missions import _mission_epoch, _mission_seed
+        from backend.missions import mission_epoch, mission_seed
 
         state = new_game(seed=42)
         state.systems_visited = 0  # epoch 0
-        epoch_0 = _mission_epoch(state)
-        seed_0 = _mission_seed(
+        epoch_0 = mission_epoch(state)
+        seed_0 = mission_seed(
             state.seed, "sys_0000", "stellar_cartographers", epoch_0
         )
         state.systems_visited = 3  # epoch 1
-        epoch_1 = _mission_epoch(state)
-        seed_1 = _mission_seed(
+        epoch_1 = mission_epoch(state)
+        seed_1 = mission_seed(
             state.seed, "sys_0000", "stellar_cartographers", epoch_1
         )
         assert epoch_0 != epoch_1
@@ -3513,7 +3513,7 @@ class TestMissionSeedConsistency:
         boundary must rotate the board so a fresh standard mission becomes
         available again.
         """
-        from backend.missions import _mission_epoch
+        from backend.missions import mission_epoch
 
         resp = client.post(
             "/api/game/new",
@@ -3535,7 +3535,7 @@ class TestMissionSeedConsistency:
         standard_ids = [m["id"] for m in listing["missions"]]
         assert standard_ids
 
-        epoch_before = _mission_epoch(state)
+        epoch_before = mission_epoch(state)
 
         # Exhaust the current board by marking every standard mission complete.
         state = GAME_STORE.get(game_id)
@@ -3564,7 +3564,7 @@ class TestMissionSeedConsistency:
         state.ship.credits = 500
         GAME_STORE[game_id] = state
         game_save(state)
-        assert _mission_epoch(state) != epoch_before
+        assert mission_epoch(state) != epoch_before
 
         resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
         assert resp.status_code == 200, resp.json()
