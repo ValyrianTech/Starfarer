@@ -79,6 +79,8 @@ from backend.generation.lore_content import ARC_DISPLAY_NAMES
 from backend.hints import HINT_DEFINITIONS, get_contextual_hints
 from backend.missions import (
     FactionMission,
+    _mission_epoch,
+    _mission_seed,
     complete_mission,
     generate_missions,
     get_available_standard_missions,
@@ -88,7 +90,7 @@ from backend.missions import (
 from backend.models.faction import get_faction
 from backend.models.game_state import GameState, count_collected_lore_fragments
 from backend.multiplayer.ripples import create_ripple
-from backend.utils import deterministic_hash, seeded_random
+from backend.utils import seeded_random
 from backend.version import HOWTOPLAY_PATH, resolve_commit_sha
 
 logger = logging.getLogger(__name__)
@@ -1774,11 +1776,21 @@ def api_faction_detail(
 def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None = Header(default=None)) -> dict:
     """Accept a faction mission to earn reputation with that faction.
 
-    Uses the tiered mission system. Costs and rewards scale with the
-    player's reputation — higher reputation unlocks higher-tier missions
-    with better payouts. The mission is accepted here; rewards are only
-    applied later when the mission is completed via the mission-complete
-    endpoint.
+    This endpoint is a convenience alias for the standard mission board:
+    it deterministically accepts one of the currently available standard
+    missions offered by the faction's board at the current system. The
+    choice is seeded from immutable state — the game seed, the current
+    system id, the faction id, and the coarse board-refresh epoch — so
+    repeated calls within an epoch pick the same first choice, and the
+    accepted mission always aligns with the board returned by
+    ``GET /api/game/{game_id}/missions``. Clients that want to accept a
+    specific mission should instead use
+    ``POST /api/game/{game_id}/missions/{mission_id}/accept``.
+
+    Costs and rewards scale with the player's reputation — higher
+    reputation unlocks higher-tier missions with better payouts. The
+    mission is accepted here; rewards are only applied later when the
+    mission is completed via the mission-complete endpoint.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
@@ -1812,21 +1824,15 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
         if not missions:
             raise HTTPException(status_code=400, detail="No missions available from this faction")
 
-        standard_missions = [m for m in missions if m.objective_type != "daily"]
-        if not standard_missions:
-            raise HTTPException(status_code=400, detail="No missions available from this faction")
-
-        rng = seeded_random(
-            deterministic_hash(state.seed, faction_id, str(len(state.log_entries))),
-            "faction_mission",
-        )
-        # Filter out already completed or accepted missions
-        completed_ids = {c.get("mission_id") for c in state.completed_missions}
-        available = [m for m in standard_missions if m.id not in completed_ids and m.id not in state.accepted_missions]
-        
+        available = get_available_standard_missions(state, missions)
         if not available:
             raise HTTPException(status_code=400, detail="No available missions - all missions have been completed or are already accepted")
-        
+
+        epoch = _mission_epoch(state)
+        rng = seeded_random(
+            _mission_seed(state.seed, current_system.id, faction_id, epoch),
+            "faction_mission",
+        )
         mission = rng.choice(available)
 
         if state.ship.fuel < mission.fuel_cost:
