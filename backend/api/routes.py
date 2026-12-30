@@ -79,13 +79,13 @@ from backend.generation.lore_content import ARC_DISPLAY_NAMES
 from backend.hints import HINT_DEFINITIONS, get_contextual_hints
 from backend.missions import (
     FactionMission,
-    _mission_epoch,
-    _mission_seed,
     complete_mission,
     generate_missions,
     get_available_standard_missions,
     get_missions_summary,
     get_primary_faction_id,
+    mission_epoch,
+    mission_seed,
 )
 from backend.models.faction import get_faction
 from backend.models.game_state import GameState, count_collected_lore_fragments
@@ -1848,7 +1848,7 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
             raise HTTPException(status_code=400, detail=NO_AVAILABLE_MISSIONS_DETAIL)
 
         rng = seeded_random(
-            _mission_seed(state.seed, current_system.id, faction_id, _mission_epoch(state)),
+            mission_seed(state.seed, current_system.id, faction_id, mission_epoch(state)),
             "faction_mission",
         )
 

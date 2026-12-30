@@ -187,7 +187,7 @@ _TIER_COSTS: dict[int, dict] = {
 }
 
 
-def _mission_epoch(state: GameState) -> int:
+def mission_epoch(state: GameState) -> int:
     """Return the coarse board-refresh epoch for mission generation.
 
     The mission board rotates in coarse epochs derived from the number of
@@ -206,7 +206,7 @@ def _mission_epoch(state: GameState) -> int:
     return state.systems_visited // 3
 
 
-def _mission_seed(seed: int, system_id: str, faction_id: str, epoch: int) -> int:
+def mission_seed(seed: int, system_id: str, faction_id: str, epoch: int) -> int:
     """Generate a deterministic seed for mission generation.
 
     Combines the game seed, system ID, faction ID, and the coarse
@@ -276,8 +276,8 @@ def generate_missions(state: GameState, system: StarSystem, faction_id: str) -> 
         return []
 
     rep = state.get_faction_reputation(faction_id)
-    epoch = _mission_epoch(state)
-    rng = seeded_random(_mission_seed(state.seed, system.id, faction_id, epoch), "generate")
+    epoch = mission_epoch(state)
+    rng = seeded_random(mission_seed(state.seed, system.id, faction_id, epoch), "generate")
 
     available_tiers = []
     for tier in [1, 2, 3]:
