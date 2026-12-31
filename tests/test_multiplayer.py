@@ -1252,6 +1252,19 @@ class TestMultiplayerGhosts:
         assert len(found) == 1
         GAME_STORE.pop(state.id, None)
 
+    def test_record_ghost_logs_note(self) -> None:
+        state = new_game(42, "GhostShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        assert system is not None
+        record_ghost(state, system.id)
+        entry = state.log_entries[-1]
+        assert entry["message"] == "Left a note in the system."
+        assert entry["title"] == "Note Recorded"
+        assert entry["category"] == "multiplayer"
+        assert entry["system"] == system.id
+        GAME_STORE.pop(state.id, None)
+
     def test_record_ghost_includes_discoveries(self) -> None:
         state = new_game(42, "GhostShip", shared_universe=True)
         GAME_STORE[state.id] = state
