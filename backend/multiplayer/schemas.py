@@ -14,6 +14,7 @@ class LeaveGhostRequest(BaseModel):
 
     game_id: str = ""
     message: str | None = None
+    in_reply_to: str | None = None
 
 
 class DonateItemRequest(BaseModel):

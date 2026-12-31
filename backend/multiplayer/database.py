@@ -18,6 +18,7 @@ from backend.multiplayer.models import (
     CrossroadsMessage,
     GhostSignature,
     RippleEvent,
+    TrafficTrace,
 )
 
 _MULTIPLAYER_MIGRATIONS = """
@@ -29,7 +30,19 @@ _MULTIPLAYER_MIGRATIONS = """
         timestamp TEXT NOT NULL,
         discoveries TEXT NOT NULL DEFAULT '[]',
         message TEXT,
-        body_visits TEXT NOT NULL DEFAULT '[]'
+        body_visits TEXT NOT NULL DEFAULT '[]',
+        in_reply_to TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS ghost_traffic (
+        id TEXT PRIMARY KEY,
+        game_id TEXT NOT NULL,
+        player_name TEXT NOT NULL,
+        system_id TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        bodies_cleared INTEGER NOT NULL DEFAULT 0,
+        scanner_level INTEGER NOT NULL DEFAULT 1,
+        fuel INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS crossroads_items (
@@ -81,6 +94,10 @@ _MULTIPLAYER_MIGRATIONS = """
         ON ghost_signatures(system_id);
     CREATE INDEX IF NOT EXISTS idx_ghost_signatures_game
         ON ghost_signatures(game_id);
+    CREATE INDEX IF NOT EXISTS idx_ghost_traffic_system
+        ON ghost_traffic(system_id);
+    CREATE INDEX IF NOT EXISTS idx_ghost_traffic_game
+        ON ghost_traffic(game_id);
     CREATE INDEX IF NOT EXISTS idx_crossroads_items_claimed
         ON crossroads_items(claimed);
     CREATE INDEX IF NOT EXISTS idx_crossroads_items_donor
@@ -105,7 +122,23 @@ def init_multiplayer_db() -> None:
     with get_db_ctx() as conn:
         conn.executescript(_MULTIPLAYER_MIGRATIONS)
         _ensure_value_column(conn)
+        _ensure_ghost_in_reply_to_column(conn)
         conn.commit()
+
+
+def _ensure_ghost_in_reply_to_column(conn: sqlite3.Connection) -> None:
+    """Add the ``in_reply_to`` column to ``ghost_signatures`` if it does not exist.
+
+    Idempotent migration for databases created before the ``in_reply_to``
+    column was introduced. Inspects the table schema via ``PRAGMA table_info``
+    and issues an ``ALTER TABLE`` only when the column is absent.
+
+    :param conn: An open SQLite connection.
+    :type conn: sqlite3.Connection
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(ghost_signatures)").fetchall()}
+    if "in_reply_to" not in columns:
+        conn.execute("ALTER TABLE ghost_signatures ADD COLUMN in_reply_to TEXT")
 
 
 def _ensure_value_column(conn: sqlite3.Connection) -> None:
@@ -153,8 +186,8 @@ def save_ghost_signature(ghost: GhostSignature) -> None:
     with get_db_ctx() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO ghost_signatures "
-            "(id, game_id, player_name, system_id, timestamp, discoveries, message, body_visits) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, game_id, player_name, system_id, timestamp, discoveries, message, body_visits, in_reply_to) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 ghost.id,
                 ghost.game_id,
@@ -164,6 +197,7 @@ def save_ghost_signature(ghost: GhostSignature) -> None:
                 json.dumps(ghost.discoveries),
                 ghost.message,
                 json.dumps(ghost.body_visits),
+                ghost.in_reply_to,
             ),
         )
         conn.commit()
@@ -193,8 +227,60 @@ def get_ghost_signatures(system_id: str) -> list[GhostSignature]:
             discoveries=_load_json_column(row["discoveries"]),
             message=row["message"],
             body_visits=_load_json_column(row["body_visits"]),
+            in_reply_to=row["in_reply_to"],
         ))
     return result
+
+
+def get_ghost_signature_by_id(ghost_id: str) -> GhostSignature | None:
+    """Retrieve a single ghost signature by its unique id.
+
+    :param ghost_id: The unique identifier of the ghost signature.
+    :type ghost_id: str
+    :returns: The matching :class:`GhostSignature`, or ``None`` if not found.
+    :rtype: GhostSignature or None
+    """
+    with get_db_ctx() as conn:
+        row = conn.execute(
+            "SELECT * FROM ghost_signatures WHERE id = ?",
+            (ghost_id,),
+        ).fetchone()
+    if not row:
+        return None
+    return GhostSignature(
+        id=row["id"],
+        game_id=row["game_id"],
+        player_name=row["player_name"],
+        system_id=row["system_id"],
+        timestamp=row["timestamp"],
+        discoveries=_load_json_column(row["discoveries"]),
+        message=row["message"],
+        body_visits=_load_json_column(row["body_visits"]),
+        in_reply_to=row["in_reply_to"],
+    )
+
+
+def delete_ghost_signatures_for_game_system(game_id: str, system_id: str) -> int:
+    """Delete every authored note a game has left in a given system.
+
+    Implements the one-active-note-per-player-per-system rule at the
+    storage layer: re-posting replaces the player's existing note rather
+    than stacking duplicates.
+
+    :param game_id: The unique identifier of the game.
+    :type game_id: str
+    :param system_id: The unique identifier of the star system.
+    :type system_id: str
+    :returns: The number of rows deleted.
+    :rtype: int
+    """
+    with get_db_ctx() as conn:
+        cursor = conn.execute(
+            "DELETE FROM ghost_signatures WHERE game_id = ? AND system_id = ?",
+            (game_id, system_id),
+        )
+        conn.commit()
+        return cursor.rowcount
 
 
 def get_ghost_signatures_paginated(system_id: str, page: int = 1, per_page: int = 10) -> tuple[list[GhostSignature], int, int, int]:
@@ -236,8 +322,142 @@ def get_ghost_signatures_paginated(system_id: str, page: int = 1, per_page: int 
             discoveries=_load_json_column(row["discoveries"]),
             message=row["message"],
             body_visits=_load_json_column(row["body_visits"]),
+            in_reply_to=row["in_reply_to"],
         ))
     return result, total, page, per_page
+
+
+# ---------------------------------------------------------------------------
+# Traffic Telemetry
+# ---------------------------------------------------------------------------
+
+
+def save_traffic_trace(trace: TrafficTrace) -> None:
+    """Persist an automated traffic telemetry trace to the database.
+
+    :param trace: The traffic trace to save.
+    :type trace: TrafficTrace
+    """
+    with get_db_ctx() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO ghost_traffic "
+            "(id, game_id, player_name, system_id, timestamp, bodies_cleared, scanner_level, fuel) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                trace.id,
+                trace.game_id,
+                trace.player_name,
+                trace.system_id,
+                trace.timestamp,
+                trace.bodies_cleared,
+                trace.scanner_level,
+                trace.fuel,
+            ),
+        )
+        conn.commit()
+
+
+def get_traffic_traces(system_id: str) -> list[TrafficTrace]:
+    """Retrieve all traffic telemetry traces recorded for a star system.
+
+    :param system_id: The unique identifier of the star system.
+    :type system_id: str
+    :returns: A list of :class:`TrafficTrace` instances.
+    :rtype: list[TrafficTrace]
+    """
+    with get_db_ctx() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ghost_traffic WHERE system_id = ? ORDER BY timestamp DESC",
+            (system_id,),
+        ).fetchall()
+    result: list[TrafficTrace] = []
+    for row in rows:
+        result.append(TrafficTrace(
+            id=row["id"],
+            game_id=row["game_id"],
+            player_name=row["player_name"],
+            system_id=row["system_id"],
+            timestamp=row["timestamp"],
+            bodies_cleared=row["bodies_cleared"],
+            scanner_level=row["scanner_level"],
+            fuel=row["fuel"],
+        ))
+    return result
+
+
+def get_traffic_traces_paginated(system_id: str, page: int = 1, per_page: int = 10) -> tuple[list[TrafficTrace], int, int, int]:
+    """Retrieve paginated traffic telemetry traces for a star system.
+
+    Returns a tuple of (paginated traces list, total count, clamped page,
+    clamped per_page). Results are ordered by timestamp descending (most
+    recent first), using SQL LIMIT/OFFSET for pagination.
+
+    :param system_id: The unique identifier of the star system.
+    :type system_id: str
+    :param page: The page number to retrieve (1-indexed, default 1).
+    :type page: int
+    :param per_page: Number of traces per page (max 50, default 10).
+    :type per_page: int
+    :returns: A tuple of (paginated traces, total_count, clamped_page, clamped_per_page).
+    :rtype: tuple[list[TrafficTrace], int, int, int]
+    """
+    per_page = min(max(1, per_page), 50)
+    page = max(1, page)
+    offset = (page - 1) * per_page
+    with get_db_ctx() as conn:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM ghost_traffic WHERE system_id = ?",
+            (system_id,),
+        ).fetchone()[0]
+        rows = conn.execute(
+            "SELECT * FROM ghost_traffic WHERE system_id = ? ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+            (system_id, per_page, offset),
+        ).fetchall()
+    result: list[TrafficTrace] = []
+    for row in rows:
+        result.append(TrafficTrace(
+            id=row["id"],
+            game_id=row["game_id"],
+            player_name=row["player_name"],
+            system_id=row["system_id"],
+            timestamp=row["timestamp"],
+            bodies_cleared=row["bodies_cleared"],
+            scanner_level=row["scanner_level"],
+            fuel=row["fuel"],
+        ))
+    return result, total, page, per_page
+
+
+def get_latest_traffic_trace(game_id: str, system_id: str) -> TrafficTrace | None:
+    """Retrieve the most recent traffic trace for a game in a system.
+
+    Used for the short-window de-duplication of jump traffic traces.
+
+    :param game_id: The unique identifier of the game.
+    :type game_id: str
+    :param system_id: The unique identifier of the star system.
+    :type system_id: str
+    :returns: The most recent :class:`TrafficTrace`, or ``None`` if none exists.
+    :rtype: TrafficTrace or None
+    """
+    with get_db_ctx() as conn:
+        row = conn.execute(
+            "SELECT * FROM ghost_traffic WHERE game_id = ? AND system_id = ? "
+            "ORDER BY timestamp DESC LIMIT 1",
+            (game_id, system_id),
+        ).fetchone()
+    if not row:
+        return None
+    return TrafficTrace(
+        id=row["id"],
+        game_id=row["game_id"],
+        player_name=row["player_name"],
+        system_id=row["system_id"],
+        timestamp=row["timestamp"],
+        bodies_cleared=row["bodies_cleared"],
+        scanner_level=row["scanner_level"],
+        fuel=row["fuel"],
+    )
 
 
 # ---------------------------------------------------------------------------
