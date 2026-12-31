@@ -1,9 +1,12 @@
 """
-Ghost signature management for the 'Ghosts in the Void' system.
+Authored per-system note management for the 'Ghosts in the Void' system.
 
-Provides functions for recording and retrieving ghost signatures —
-traces left by players in star systems that other travellers can
-discover.
+Provides functions for recording and retrieving authored per-system
+notes — player-written messages left in star systems that other
+travellers can discover. The storage model is still named
+:class:`~backend.multiplayer.models.GhostSignature` for compatibility,
+but this module concerns the authored-note channel. Automated traffic
+telemetry is a separate layer handled by :func:`record_traffic_trace`.
 """
 
 import math
@@ -34,20 +37,21 @@ def record_ghost(
     message: str | None = None,
     in_reply_to: str | None = None,
 ) -> dict:
-    """Record a ghost signature for the current player at a given system.
+    """Record an authored per-system note for the current player at a given system.
 
-    Captures the player's current discoveries and body visit history
-    as a ghost visible to other players visiting the same system.
+    This is the storage layer used by :func:`record_note`. It captures the
+    player's current discoveries and body visit history so that other
+    players visiting the same system can read the note.
 
     :param game_state: The current game state.
     :type game_state: GameState
     :param system_id: The unique identifier of the star system.
     :type system_id: str
-    :param message: An optional message to include with the ghost signature.
+    :param message: An optional message to include with the note.
     :type message: str or None
     :param in_reply_to: The id of another note this note replies to, if any.
     :type in_reply_to: str or None
-    :returns: A dictionary representation of the recorded ghost signature.
+    :returns: A dictionary representation of the recorded note.
     :rtype: dict
     """
     system_discoveries = [d for d in game_state.discoveries if d.system_id == system_id]
@@ -65,9 +69,9 @@ def record_ghost(
     save_ghost_signature(ghost)
     game_state.add_log(
         "multiplayer",
-        "Left a ghost signature in the system.",
+        "Left a note in the system.",
         category="multiplayer",
-        title="Ghost Signature Recorded",
+        title="Note Recorded",
         system=system_id,
     )
     return ghost.to_dict()
@@ -93,7 +97,7 @@ def record_note(
     :type message: str or None
     :param in_reply_to: The id of another note this note replies to, if any.
     :type in_reply_to: str or None
-    :returns: A dictionary representation of the recorded ghost signature.
+    :returns: A dictionary representation of the recorded note.
     :rtype: dict
     """
     delete_ghost_signatures_for_game_system(game_state.id, system_id)
@@ -150,13 +154,13 @@ def record_traffic_trace(game_state: GameState, system_id: str) -> dict | None:
 
 
 def get_system_ghosts(system_id: str, page: int = 1, per_page: int = 10) -> dict:
-    """Retrieve paginated ghost signatures for a given star system.
+    """Retrieve paginated authored per-system notes for a given star system.
 
     :param system_id: The unique identifier of the star system.
     :type system_id: str
     :param page: The page number to retrieve (1-indexed, default 1).
     :type page: int
-    :param per_page: Number of ghosts per page (max 50, default 10).
+    :param per_page: Number of notes per page (max 50, default 10).
     :type per_page: int
     :returns: A dict with ``ghosts``, ``page``, ``per_page``,
         ``total_ghosts``, and ``total_pages``.

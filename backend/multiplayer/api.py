@@ -227,7 +227,7 @@ def _public_ripple_view(ripple: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Ghost Signatures
+# Authored Per-System Notes (ghosts endpoint)
 # ---------------------------------------------------------------------------
 
 
@@ -239,13 +239,14 @@ def api_system_ghosts(
     per_page: int = 10,
     x_game_token: str | None = Header(default=None),
 ) -> dict:
-    """Retrieve ghost signatures left by other players in a star system.
+    """Retrieve authored per-system notes left by other players in a star system.
 
-    Ghost signatures provide a trace of other travellers who
-    have passed through the system. Supports pagination via optional
-    ``page`` and ``per_page`` query parameters.
+    These are player-authored notes forming a durable per-place discussion
+    channel, distinct from the automated traffic telemetry returned by the
+    traffic endpoint. Supports pagination via optional ``page`` and
+    ``per_page`` query parameters.
 
-    The returned ghost entries are sanitized public views with raw
+    The returned note entries are sanitized public views with raw
     game ids removed.
 
     :param game_id: The unique identifier of the game.
@@ -254,7 +255,7 @@ def api_system_ghosts(
     :type sys_id: str
     :param page: The page number to retrieve (1-indexed, default 1).
     :type page: int
-    :param per_page: Number of ghosts per page (max 50, default 10).
+    :param per_page: Number of notes per page (max 50, default 10).
     :type per_page: int
     :param x_game_token: The caller-supplied per-game token (X-Game-Token header).
     :type x_game_token: str | None
