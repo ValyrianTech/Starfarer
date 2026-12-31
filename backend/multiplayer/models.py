@@ -1,8 +1,9 @@
 """
 Multiplayer data models for the 'Ghosts in the Void' system.
 
-Defines dataclasses for ghost signatures, crossroads donations and
-messages, and discovery ripple events shared across game sessions.
+Defines dataclasses for ghost signatures, traffic telemetry traces,
+crossroads donations and messages, and discovery ripple events shared
+across game sessions.
 """
 
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ class GhostSignature:
     discoveries: list[str] = field(default_factory=list)
     message: str | None = None
     body_visits: list[str] = field(default_factory=list)
+    in_reply_to: str | None = None
 
     def to_dict(self) -> dict:
         """Serialize the ghost signature to a dictionary.
@@ -41,6 +43,7 @@ class GhostSignature:
             "discoveries": self.discoveries,
             "message": self.message,
             "body_visits": self.body_visits,
+            "in_reply_to": self.in_reply_to,
         }
 
     @classmethod
@@ -61,6 +64,64 @@ class GhostSignature:
             discoveries=d.get("discoveries", []),
             message=d.get("message"),
             body_visits=d.get("body_visits", []),
+            in_reply_to=d.get("in_reply_to"),
+        )
+
+
+@dataclass
+class TrafficTrace:
+    """An automated traffic telemetry record left by a jump.
+
+    Traffic traces are lightweight, machine-generated activity logs that
+    snapshot a ship's state (cleared-body count, scanner level, fuel) as it
+    leaves a source system. They are distinct from authored ghost notes and
+    are never surfaced in the authored-note listing.
+    """
+
+    id: str
+    game_id: str
+    player_name: str
+    system_id: str
+    timestamp: str
+    bodies_cleared: int
+    scanner_level: int
+    fuel: int
+
+    def to_dict(self) -> dict:
+        """Serialize the traffic trace to a dictionary.
+
+        :returns: A dictionary representation of the traffic trace.
+        :rtype: dict
+        """
+        return {
+            "id": self.id,
+            "game_id": self.game_id,
+            "player_name": self.player_name,
+            "system_id": self.system_id,
+            "timestamp": self.timestamp,
+            "bodies_cleared": self.bodies_cleared,
+            "scanner_level": self.scanner_level,
+            "fuel": self.fuel,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "TrafficTrace":
+        """Deserialize a traffic trace from a dictionary.
+
+        :param d: The dictionary containing traffic trace data.
+        :type d: dict
+        :returns: A new TrafficTrace instance.
+        :rtype: TrafficTrace
+        """
+        return cls(
+            id=d["id"],
+            game_id=d["game_id"],
+            player_name=d["player_name"],
+            system_id=d["system_id"],
+            timestamp=d["timestamp"],
+            bodies_cleared=d["bodies_cleared"],
+            scanner_level=d["scanner_level"],
+            fuel=d["fuel"],
         )
 
 

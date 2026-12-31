@@ -29,9 +29,11 @@ from backend.multiplayer.crossroads import (
     get_messages,
     post_message,
 )
+from backend.multiplayer.database import get_ghost_signature_by_id
 from backend.multiplayer.ghosts import (
     get_system_ghosts,
-    record_ghost,
+    get_system_traffic,
+    record_note,
 )
 from backend.multiplayer.ripples import (
     acknowledge_ripple,
@@ -186,6 +188,23 @@ def _public_ghost_view(ghost: dict) -> dict:
     return view
 
 
+def _public_traffic_view(trace: dict) -> dict:
+    """Return a sanitized public view of a traffic telemetry trace.
+
+    Removes the trace's raw game id and truncates free-text fields so
+    raw game ids and oversized text are never exposed to other players.
+
+    :param trace: The trace dict produced by ``TrafficTrace.to_dict()``.
+    :type trace: dict
+    :returns: A copy with sanitized fields.
+    :rtype: dict
+    """
+    view = dict(trace)
+    view.pop("game_id", None)
+    view["player_name"] = _safe_text(view.get("player_name"), 100)
+    return view
+
+
 def _public_ripple_view(ripple: dict) -> dict:
     """Return a sanitized public view of a discovery ripple event.
 
@@ -264,23 +283,29 @@ def api_leave_ghost(
     req: LeaveGhostRequest,
     x_game_token: str | None = Header(default=None),
 ) -> dict:
-    """Leave a ghost signature in the player's current star system.
+    """Leave an authored note in the player's current star system.
 
-    The ghost captures the player's discoveries and optional message
-    for other players to discover.
+    The note captures the player's discoveries and optional message for
+    other players to discover. Re-posting replaces any note the same game
+    already left in this system (one active note per player per system),
+    and an optional ``in_reply_to`` lets the note reply to another note in
+    the same system.
 
-    The returned ghost data is a sanitized public view with the raw
-    game id removed.
+    The returned note data is a sanitized public view with the raw game id
+    removed.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
-    :param req: The leave-ghost request body with an optional message.
+    :param req: The leave-ghost request body with an optional message and
+        optional ``in_reply_to``.
     :type req: LeaveGhostRequest
     :param x_game_token: The caller-supplied per-game token (X-Game-Token header).
     :type x_game_token: str | None
     :returns: A dictionary with ``ghost`` data.
     :rtype: dict
     :raises HTTPException: 404 if the game is not found.
+    :raises HTTPException: 400 if not in a star system or ``in_reply_to``
+        does not reference an existing note in the current system.
     """
     with _locked(game_id):
         _authorize_game(game_id, x_game_token)
@@ -289,9 +314,69 @@ def api_leave_ghost(
         if not current_system:
             raise HTTPException(status_code=400, detail="Not in a star system")
 
-        ghost = record_ghost(state, current_system.id, message=req.message)
+        if req.in_reply_to is not None:
+            parent = get_ghost_signature_by_id(req.in_reply_to)
+            if parent is None or parent.system_id != current_system.id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Referenced note not found in this system",
+                )
+
+        ghost = record_note(
+            state,
+            current_system.id,
+            message=req.message,
+            in_reply_to=req.in_reply_to,
+        )
         _save_state(game_id)
     return {"ghost": _public_ghost_view(ghost)}
+
+
+@router.get("/game/{game_id}/system/{sys_id}/traffic")
+def api_system_traffic(
+    game_id: str,
+    sys_id: str,
+    page: int = 1,
+    per_page: int = 10,
+    x_game_token: str | None = Header(default=None),
+) -> dict:
+    """Retrieve traffic telemetry traces left by other players in a star system.
+
+    Traffic traces are automated, machine-generated activity logs recorded
+    on jump. They are never mixed with authored notes (see the ``ghosts``
+    endpoint). Supports pagination via optional ``page`` and ``per_page``
+    query parameters.
+
+    The returned traffic entries are sanitized public views with raw game
+    ids removed.
+
+    :param game_id: The unique identifier of the game.
+    :type game_id: str
+    :param sys_id: The unique identifier of the star system.
+    :type sys_id: str
+    :param page: The page number to retrieve (1-indexed, default 1).
+    :type page: int
+    :param per_page: Number of traces per page (max 50, default 10).
+    :type per_page: int
+    :param x_game_token: The caller-supplied per-game token (X-Game-Token header).
+    :type x_game_token: str | None
+    :returns: A dictionary with ``traffic``, ``page``, ``per_page``,
+        ``total_traces``, and ``total_pages``.
+    :rtype: dict
+    :raises HTTPException: 404 if the game is not found.
+    :raises HTTPException: 404 if page exceeds total pages with active traces.
+    :raises HTTPException: 403 if token enforcement is enabled and the
+        token is missing or invalid.
+    """
+    with _locked(game_id):
+        _authorize_game(game_id, x_game_token)
+        if not _game_exists(game_id):
+            raise HTTPException(status_code=404, detail="Game not found")
+        result = get_system_traffic(sys_id, page=page, per_page=per_page)
+        result["traffic"] = [_public_traffic_view(t) for t in result["traffic"]]
+        if page > result["total_pages"] and result["total_traces"] > 0:
+            raise HTTPException(status_code=404, detail="Page out of range")
+    return result
 
 
 # ---------------------------------------------------------------------------

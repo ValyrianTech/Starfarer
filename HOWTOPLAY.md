@@ -150,7 +150,7 @@ Without `from` the ship's current system is used. An unknown `from` system id re
 POST /api/game/{game_id}/jump/{system_id}
 ```
 
-Costs fuel based on distance (3 fuel per LY, minimum 1). Morale decays by 2 per jump (less with life support upgrades). A procedural event may trigger after jumping. In shared universe mode, a ghost signature is recorded in the source system before you jump, leaving an echo for other players.
+Costs fuel based on distance (3 fuel per LY, minimum 1). Morale decays by 2 per jump (less with life support upgrades). A procedural event may trigger after jumping. In shared universe mode, an automated traffic telemetry trace is recorded in the source system before you jump (see `GET /api/game/{id}/system/{sys_id}/traffic`) — this is distinct from the authored per-system notes you leave via `POST /api/game/{id}/leave-ghost`.
 
 **Shared universe notifications:** Ghost signatures, Crossroads messages, and discovery ripples are shown in the frontend UI. Dismissed ripple notifications are tracked via `window._dismissedRipples` and will not reappear on subsequent state updates.
 
@@ -987,8 +987,9 @@ All endpoints that access a specific game (mutating and read-only GET) accept th
 | POST | `/api/game/{id}/load` | Load game |
 | DELETE | `/api/game/{id}` | Delete a game (removes it from the in-memory store and the database, including its saves rows; token via `X-Game-Token` header only — the `token` query param is rejected; returns `{result, game_id}`; HTTP 404 for unknown game, HTTP 403 for missing/invalid token under enforcement) |
 | GET | `/api/leaderboard` | Top players |
-| GET | `/api/game/{id}/system/{sys_id}/ghosts?page={n}&per_page={n}` | Get ghost signatures in a system (paginated, returns total_ghosts, total_pages; sanitized public view (raw game id removed)) |
-| POST | `/api/game/{id}/leave-ghost` | Leave a ghost signature; response is a sanitized public view (raw game id removed) |
+| GET | `/api/game/{id}/system/{sys_id}/ghosts?page={n}&per_page={n}` | Get authored per-system notes in a system (paginated, returns total_ghosts, total_pages; sanitized public view (raw game id removed)) |
+| POST | `/api/game/{id}/leave-ghost` | Leave an authored note in the current system; one active note per player per system (re-posting replaces your prior note), optional `in_reply_to` body field to reply to another note in the same system; response is a sanitized public view (raw game id removed) |
+| GET | `/api/game/{id}/system/{sys_id}/traffic?page={n}&per_page={n}` | Get automated traffic telemetry traces in a system (paginated, returns total_traces, total_pages; sanitized public view (raw game id removed)) |
 | GET | `/api/crossroads/items?game_id={id}&page={n}&per_page={n}` | List available items at the Crossroads (requires `game_id`; paginated, default 25/max 50, returns `total_items`/`total_pages`; sanitized public view) |
 | POST | `/api/crossroads/donate-item` | Donate an item to the Crossroads (`quantity` must be a positive integer, default 1; non-positive or non-integer values are rejected with 422; lore-linked discoveries are excluded — use `donate-lore` for those) |
 | POST | `/api/crossroads/claim-item/{item_id}` | Claim an item from the Crossroads (claims are capped at remaining cargo capacity; the response's `item.stored` reports how many were actually stored, and a partial claim logs a "cargo hold full" message; sanitized public view — raw donor/claimer game IDs omitted, opaque `donor_id` included) |
@@ -1000,11 +1001,13 @@ All endpoints that access a specific game (mutating and read-only GET) accept th
 | GET | `/api/game/{id}/ripples` | Get pending discovery ripples; sanitized public views (raw source game id and acknowledged-by game ids removed) |
 | POST | `/api/game/{id}/ripple/{ripple_id}/acknowledge` | Acknowledge a discovery ripple |
 
+The Ghosts-in-the-Void system has two distinct layers. The **authored per-system note** channel (`POST /api/game/{id}/leave-ghost`, read via `GET /api/game/{id}/system/{sys_id}/ghosts`) holds player-written messages. Each player may have only **one active note per system** — re-posting replaces that note rather than stacking duplicates — and a note may carry an optional `in_reply_to` field referencing another note's id in the same system to form a thread (replies to a note in a different system, or to a nonexistent note, are rejected with HTTP 400). The **automated traffic telemetry** layer (`ghost_traffic`, read via `GET /api/game/{id}/system/{sys_id}/traffic`) records machine-generated traces on jump (cleared-body count, scanner level, fuel) and is never presented as a player message or mixed into the note listing.
+
 A donated item's `value` is preserved end-to-end at the Crossroads: `POST /api/crossroads/donate-item` stores the total `value` of all the donated items (the sum across the whole stack, not just the first item) on the Crossroads listing, and `POST /api/crossroads/claim-item/{item_id}` restores value when another player claims it, so claimed Discoveries keep the original credit value instead of being worth 0. When a stack is only partially claimed, the stored value is prorated: the claimer receives the share of value proportional to the number of items claimed, distributed evenly across the claimed Discoveries, while the still-claimable remainder keeps exactly the value not yet handed out — so no value is lost or duplicated across partial claims.
 
 ### Pagination Details
 
-Both the ghost signatures and Crossroads messages endpoints support pagination with the same query parameters and response format:
+Both the ghost signatures, traffic telemetry, and Crossroads messages endpoints support pagination with the same query parameters and response format:
 
 **Query parameters:**
 | Parameter | Type | Default | Max | Description |
@@ -1015,15 +1018,15 @@ Both the ghost signatures and Crossroads messages endpoints support pagination w
 **Response fields:**
 | Field | Type | Description |
 |-------|------|-------------|
-| `ghosts`/`messages` | array | Paginated items |
+| `ghosts`/`messages`/`traffic` | array | Paginated items |
 | `page` | int | Current page number |
 | `per_page` | int | Items per page |
-| `total_ghosts`/`total_messages` | int | Total number of items |
+| `total_ghosts`/`total_messages`/`total_traces` | int | Total number of items |
 | `total_pages` | int | Total number of pages (0 if no items) |
 
 Returns 404 if the requested page exceeds the total number of pages with active items.
 
-Invalid `page` or `per_page` values (e.g., negative numbers, non-integer strings) are clamped to valid ranges rather than rejected with a 422 error. Both the ghost signatures and Crossroads messages endpoints use this consistent clamping behavior.
+Invalid `page` or `per_page` values (e.g., negative numbers, non-integer strings) are clamped to valid ranges rather than rejected with a 422 error. Both the ghost signatures, traffic telemetry, and Crossroads messages endpoints use this consistent clamping behavior.
 
 The Crossroads items and lore endpoints also support pagination with `page` (default 1) and `per_page` (default 25, max 50), returning `items`/`lore`, `page`, `per_page`, `total_items`/`total_lore`, and `total_pages`.
 

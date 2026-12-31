@@ -89,6 +89,7 @@ from backend.missions import (
 )
 from backend.models.faction import get_faction
 from backend.models.game_state import GameState, count_collected_lore_fragments
+from backend.multiplayer.ghosts import record_traffic_trace
 from backend.multiplayer.ripples import create_ripple
 from backend.utils import seeded_random
 from backend.version import HOWTOPLAY_PATH, resolve_commit_sha
@@ -796,6 +797,9 @@ def api_jump(game_id: str, sys_id: str, x_game_token: str | None = Header(defaul
         ok, fuel_cost, msg = can_jump(state.ship, target, current)
         if not ok:
             raise HTTPException(status_code=400, detail=f"Cannot jump to {target.name}: {msg}")
+
+        if state.shared_universe:
+            record_traffic_trace(state, current.id)
 
         result = perform_jump(state, target, fuel_cost)
 
