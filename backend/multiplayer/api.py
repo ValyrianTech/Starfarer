@@ -304,8 +304,9 @@ def api_leave_ghost(
     :returns: A dictionary with ``ghost`` data.
     :rtype: dict
     :raises HTTPException: 404 if the game is not found.
-    :raises HTTPException: 400 if not in a star system or ``in_reply_to``
-        does not reference an existing note in the current system.
+    :raises HTTPException: 400 if not in a star system, or ``in_reply_to``
+        references a nonexistent note, a note in a different system, or the
+        player's own note.
     """
     with _locked(game_id):
         _authorize_game(game_id, x_game_token)
@@ -316,7 +317,11 @@ def api_leave_ghost(
 
         if req.in_reply_to is not None:
             parent = get_ghost_signature_by_id(req.in_reply_to)
-            if parent is None or parent.system_id != current_system.id:
+            if (
+                parent is None
+                or parent.system_id != current_system.id
+                or parent.game_id == state.id
+            ):
                 raise HTTPException(
                     status_code=400,
                     detail="Referenced note not found in this system",

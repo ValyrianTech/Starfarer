@@ -3220,21 +3220,54 @@ class TestMultiplayerAPI:
         assert data["ghosts"][0]["message"] == "Second note"
 
     def test_api_leave_ghost_in_reply_to(self) -> None:
-        resp = client.post("/api/game/new", json={"shared_universe": True})
-        assert resp.status_code == 200
-        game_id = resp.json()["game_id"]
+        resp_a = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp_a.status_code == 200
+        game_a = resp_a.json()["game_id"]
+        sys_a = resp_a.json()["state"]["ship"]["current_system_id"]
 
         parent = client.post(
-            f"/api/game/{game_id}/leave-ghost",
+            f"/api/game/{game_a}/leave-ghost",
             json={"message": "Parent note"},
         ).json()["ghost"]
 
+        resp_b = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp_b.status_code == 200
+        game_b = resp_b.json()["game_id"]
+        sys_b = resp_b.json()["state"]["ship"]["current_system_id"]
+
+        assert sys_b == sys_a
+
         reply = client.post(
-            f"/api/game/{game_id}/leave-ghost",
+            f"/api/game/{game_b}/leave-ghost",
             json={"message": "Reply note", "in_reply_to": parent["id"]},
         )
         assert reply.status_code == 200
         assert reply.json()["ghost"]["in_reply_to"] == parent["id"]
+
+    def test_api_leave_ghost_self_reply_rejected(self) -> None:
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        parent = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Parent note"},
+        )
+        assert parent.status_code == 200
+        parent_id = parent.json()["ghost"]["id"]
+
+        reply = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Reply note", "in_reply_to": parent_id},
+        )
+        assert reply.status_code == 400
+        assert reply.json()["detail"] == "Referenced note not found in this system"
+
+        data = client.get(f"/api/game/{game_id}/system/{sys_id}/ghosts").json()
+        assert data["total_ghosts"] == 1
+        assert data["ghosts"][0]["id"] == parent_id
+        assert data["ghosts"][0]["message"] == "Parent note"
 
     def test_api_leave_ghost_in_reply_to_nonexistent(self) -> None:
         resp = client.post("/api/game/new", json={"shared_universe": True})
