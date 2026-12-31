@@ -1513,6 +1513,28 @@ class TestMultiplayerGhosts:
         assert result is not None
         GAME_STORE.pop(state.id, None)
 
+    def test_record_traffic_trace_ignores_future_dated_latest_timestamp(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        future = TrafficTrace(
+            id="trace-future",
+            game_id=state.id,
+            player_name=state.ship.name,
+            system_id=system.id,
+            timestamp=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        )
+        save_traffic_trace(future)
+        result = record_traffic_trace(state, system.id)
+        assert result is not None
+        assert result["id"] != "trace-future"
+        GAME_STORE.pop(state.id, None)
+
     def test_get_system_traffic_pagination(self) -> None:
         from backend.multiplayer.database import save_traffic_trace
 

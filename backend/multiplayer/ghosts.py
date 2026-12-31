@@ -107,7 +107,8 @@ def record_traffic_trace(game_state: GameState, system_id: str) -> dict | None:
     level, and its fuel level into a :class:`TrafficTrace`. A trace is
     skipped when the same game already left a trace in this system within
     :data:`TRAFFIC_DEDUP_WINDOW_SECONDS` of the most recent trace, which
-    addresses the on-jump double-fire.
+    addresses the on-jump double-fire. A future-dated (clock-skewed)
+    timestamp is treated as invalid and does not suppress the new trace.
 
     :param game_state: The current game state.
     :type game_state: GameState
@@ -128,7 +129,8 @@ def record_traffic_trace(game_state: GameState, system_id: str) -> dict | None:
     if latest is not None:
         try:
             latest_dt = datetime.fromisoformat(latest.timestamp)
-            if (now - latest_dt).total_seconds() < TRAFFIC_DEDUP_WINDOW_SECONDS:
+            delta = (now - latest_dt).total_seconds()
+            if 0 <= delta < TRAFFIC_DEDUP_WINDOW_SECONDS:
                 return None
         except ValueError:
             pass
