@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api.routes import NO_AVAILABLE_MISSIONS_DETAIL
 from backend.database import init_db
 from backend.game.engine import activate_distress_beacon
 from backend.game.manager import (
@@ -21,7 +22,6 @@ from backend.game.manager import (
 from backend.game.trading import perform_bulk_sell, perform_trade
 from backend.generation.events import EVENT_TEMPLATES, _create_event, resolve_event
 from backend.main import app
-from backend.api.routes import NO_AVAILABLE_MISSIONS_DETAIL
 from backend.models.faction import (
     FACTION_DEFINITIONS,
     Faction,

@@ -31,6 +31,7 @@ from backend.multiplayer.api import (
     _public_lore_view,
     _public_message_view,
     _public_ripple_view,
+    _public_traffic_view,
     _safe_text,
 )
 from backend.multiplayer.crossroads import (
@@ -44,13 +45,20 @@ from backend.multiplayer.crossroads import (
     post_message,
 )
 from backend.multiplayer.database import cleanup_expired_messages, init_multiplayer_db
-from backend.multiplayer.ghosts import get_system_ghosts, record_ghost
+from backend.multiplayer.ghosts import (
+    get_system_ghosts,
+    get_system_traffic,
+    record_ghost,
+    record_note,
+    record_traffic_trace,
+)
 from backend.multiplayer.models import (
     CrossroadsItem,
     CrossroadsLore,
     CrossroadsMessage,
     GhostSignature,
     RippleEvent,
+    TrafficTrace,
 )
 from backend.multiplayer.ripples import (
     acknowledge_ripple,
@@ -267,6 +275,62 @@ class TestMultiplayerModels:
         )
         assert re.acknowledged_by == []
 
+    def test_ghost_signature_in_reply_to_roundtrip(self) -> None:
+        gs = GhostSignature(
+            id="ghost-reply-1",
+            game_id="game-1",
+            player_name="TestPilot",
+            system_id="sys-1",
+            timestamp="2025-01-01T00:00:00Z",
+            message="A reply",
+            in_reply_to="ghost-parent-1",
+        )
+        d = gs.to_dict()
+        assert d["in_reply_to"] == "ghost-parent-1"
+        gs2 = GhostSignature.from_dict(d)
+        assert gs2.in_reply_to == "ghost-parent-1"
+
+    def test_ghost_signature_in_reply_to_default(self) -> None:
+        gs = GhostSignature(
+            id="ghost-3",
+            game_id="game-3",
+            player_name="Pilot",
+            system_id="sys-3",
+            timestamp="2025-01-01T00:00:00Z",
+        )
+        assert gs.in_reply_to is None
+        assert gs.to_dict()["in_reply_to"] is None
+
+    def test_traffic_trace_roundtrip(self) -> None:
+        tt = TrafficTrace(
+            id="trace-1",
+            game_id="game-1",
+            player_name="TestPilot",
+            system_id="sys-1",
+            timestamp="2025-01-01T00:00:00Z",
+            bodies_cleared=2,
+            scanner_level=3,
+            fuel=45,
+        )
+        d = tt.to_dict()
+        assert d["id"] == "trace-1"
+        assert d["game_id"] == "game-1"
+        assert d["player_name"] == "TestPilot"
+        assert d["system_id"] == "sys-1"
+        assert d["timestamp"] == "2025-01-01T00:00:00Z"
+        assert d["bodies_cleared"] == 2
+        assert d["scanner_level"] == 3
+        assert d["fuel"] == 45
+        tt2 = TrafficTrace.from_dict(d)
+        assert tt2.id == tt.id
+        assert tt2.game_id == tt.game_id
+        assert tt2.player_name == tt.player_name
+        assert tt2.system_id == tt.system_id
+        assert tt2.timestamp == tt.timestamp
+        assert tt2.bodies_cleared == tt.bodies_cleared
+        assert tt2.scanner_level == tt.scanner_level
+        assert tt2.fuel == tt.fuel
+
 
 # ---------------------------------------------------------------------------
 # TestMultiplayerDatabase
@@ -304,6 +368,180 @@ class TestMultiplayerDatabase:
         assert found[0].discoveries == ["Crystal", "Relic"]
         assert found[0].message == "DB test ghost"
         assert found[0].body_visits == ["body-a"]
+
+    def test_save_and_get_ghost_signatures_preserves_in_reply_to(self) -> None:
+        from backend.multiplayer.database import (
+            get_ghost_signatures,
+            save_ghost_signature,
+        )
+        gs = GhostSignature(
+            id="ghost-db-reply",
+            game_id="game-db-1",
+            player_name="DBTester",
+            system_id="sys-db-1",
+            timestamp=datetime.now(UTC).isoformat(),
+            in_reply_to="ghost-db-1",
+        )
+        save_ghost_signature(gs)
+        found = [g for g in get_ghost_signatures("sys-db-1") if g.id == "ghost-db-reply"]
+        assert len(found) == 1
+        assert found[0].in_reply_to == "ghost-db-1"
+
+    def test_get_ghost_signature_by_id(self) -> None:
+        from backend.multiplayer.database import (
+            get_ghost_signature_by_id,
+            save_ghost_signature,
+        )
+        gs = GhostSignature(
+            id="ghost-db-byid",
+            game_id="game-db-1",
+            player_name="DBTester",
+            system_id="sys-db-1",
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+        save_ghost_signature(gs)
+        found = get_ghost_signature_by_id("ghost-db-byid")
+        assert found is not None
+        assert found.id == "ghost-db-byid"
+        assert found.system_id == "sys-db-1"
+        assert get_ghost_signature_by_id("does-not-exist") is None
+
+    def test_delete_ghost_signatures_for_game_system(self) -> None:
+        from backend.multiplayer.database import (
+            delete_ghost_signatures_for_game_system,
+            get_ghost_signatures,
+            save_ghost_signature,
+        )
+        for i in range(3):
+            save_ghost_signature(GhostSignature(
+                id=f"ghost-db-del-{i}",
+                game_id="game-db-del",
+                player_name="DBTester",
+                system_id="sys-db-del",
+                timestamp=datetime.now(UTC).isoformat(),
+            ))
+        # A note for a different game/system should not be touched.
+        save_ghost_signature(GhostSignature(
+            id="ghost-db-del-keep",
+            game_id="game-db-other",
+            player_name="DBTester",
+            system_id="sys-db-del",
+            timestamp=datetime.now(UTC).isoformat(),
+        ))
+        removed = delete_ghost_signatures_for_game_system("game-db-del", "sys-db-del")
+        assert removed == 3
+        remaining_ids = {g.id for g in get_ghost_signatures("sys-db-del")}
+        assert remaining_ids == {"ghost-db-del-keep"}
+
+    def test_save_and_get_traffic_traces(self) -> None:
+        from backend.multiplayer.database import (
+            get_traffic_traces,
+            save_traffic_trace,
+        )
+        trace = TrafficTrace(
+            id="trace-db-1",
+            game_id="game-db-1",
+            player_name="DBTester",
+            system_id="sys-db-1",
+            timestamp=datetime.now(UTC).isoformat(),
+            bodies_cleared=2,
+            scanner_level=3,
+            fuel=45,
+        )
+        save_traffic_trace(trace)
+        traces = get_traffic_traces("sys-db-1")
+        found = [t for t in traces if t.id == "trace-db-1"]
+        assert len(found) == 1
+        assert found[0].bodies_cleared == 2
+        assert found[0].scanner_level == 3
+        assert found[0].fuel == 45
+        assert found[0].player_name == "DBTester"
+
+    def test_get_traffic_traces_paginated(self) -> None:
+        from backend.multiplayer.database import (
+            get_traffic_traces_paginated,
+            save_traffic_trace,
+        )
+        for i in range(15):
+            save_traffic_trace(TrafficTrace(
+                id=f"trace-db-pg-{i}",
+                game_id=f"game-db-pg-{i}",
+                player_name="DBTester",
+                system_id="sys-db-pg",
+                timestamp=(datetime.now(UTC) + timedelta(seconds=i)).isoformat(),
+                bodies_cleared=i,
+                scanner_level=1,
+                fuel=10,
+            ))
+        traces, total, page, per_page = get_traffic_traces_paginated("sys-db-pg", page=1, per_page=10)
+        assert total == 15
+        assert page == 1
+        assert per_page == 10
+        assert len(traces) == 10
+        # Most recent first.
+        assert traces[0].id == "trace-db-pg-14"
+
+    def test_get_latest_traffic_trace(self) -> None:
+        from backend.multiplayer.database import (
+            get_latest_traffic_trace,
+            save_traffic_trace,
+        )
+        assert get_latest_traffic_trace("game-db-1", "sys-db-none") is None
+        older = TrafficTrace(
+            id="trace-db-old",
+            game_id="game-db-latest",
+            player_name="DBTester",
+            system_id="sys-db-latest",
+            timestamp=(datetime.now(UTC) - timedelta(seconds=30)).isoformat(),
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        )
+        newer = TrafficTrace(
+            id="trace-db-new",
+            game_id="game-db-latest",
+            player_name="DBTester",
+            system_id="sys-db-latest",
+            timestamp=datetime.now(UTC).isoformat(),
+            bodies_cleared=1,
+            scanner_level=2,
+            fuel=20,
+        )
+        save_traffic_trace(older)
+        save_traffic_trace(newer)
+        latest = get_latest_traffic_trace("game-db-latest", "sys-db-latest")
+        assert latest is not None
+        assert latest.id == "trace-db-new"
+
+    def test_init_multiplayer_db_adds_ghost_in_reply_to_column(self) -> None:
+        from backend.multiplayer.database import get_db_ctx
+        with get_db_ctx() as conn:
+            conn.execute("DROP TABLE IF EXISTS ghost_signatures")
+            conn.execute(
+                "CREATE TABLE ghost_signatures ("
+                "id TEXT PRIMARY KEY,"
+                "game_id TEXT NOT NULL,"
+                "player_name TEXT NOT NULL,"
+                "system_id TEXT NOT NULL,"
+                "timestamp TEXT NOT NULL,"
+                "discoveries TEXT NOT NULL DEFAULT '[]',"
+                "message TEXT,"
+                "body_visits TEXT NOT NULL DEFAULT '[]'"
+                ")"
+            )
+            conn.commit()
+        init_multiplayer_db()
+        with get_db_ctx() as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(ghost_signatures)").fetchall()}
+        assert "in_reply_to" in columns
+
+    def test_init_multiplayer_db_ghost_in_reply_to_column_idempotent(self) -> None:
+        # After init, the column already exists; a second init must not fail.
+        init_multiplayer_db()
+        from backend.multiplayer.database import get_db_ctx
+        with get_db_ctx() as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(ghost_signatures)").fetchall()}
+        assert "in_reply_to" in columns
 
     def test_save_and_get_available_items(self) -> None:
         from backend.multiplayer.database import (
@@ -1014,6 +1252,19 @@ class TestMultiplayerGhosts:
         assert len(found) == 1
         GAME_STORE.pop(state.id, None)
 
+    def test_record_ghost_logs_note(self) -> None:
+        state = new_game(42, "GhostShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        assert system is not None
+        record_ghost(state, system.id)
+        entry = state.log_entries[-1]
+        assert entry["message"] == "Left a note in the system."
+        assert entry["title"] == "Note Recorded"
+        assert entry["category"] == "multiplayer"
+        assert entry["system"] == system.id
+        GAME_STORE.pop(state.id, None)
+
     def test_record_ghost_includes_discoveries(self) -> None:
         state = new_game(42, "GhostShip", shared_universe=True)
         GAME_STORE[state.id] = state
@@ -1176,6 +1427,186 @@ class TestMultiplayerGhosts:
         assert len(result["ghosts"]) == 5
         assert result["total_ghosts"] >= 5
         GAME_STORE.pop(state.id, None)
+
+    def test_record_note_replaces_prior_note(self) -> None:
+        state = new_game(42, "NoteShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        first = record_note(state, system.id, message="First note")
+        second = record_note(state, system.id, message="Second note")
+        assert first["id"] != second["id"]
+        ghosts_data = get_system_ghosts(system.id)
+        notes = [g for g in ghosts_data["ghosts"] if g["game_id"] == state.id]
+        assert len(notes) == 1
+        assert notes[0]["message"] == "Second note"
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_snapshots_state(self) -> None:
+        from backend.multiplayer.database import get_traffic_traces
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        for body in system.bodies:
+            body.exploration_count = 3
+        state.ship.scanner = 4
+        state.ship.fuel = 55
+
+        result = record_traffic_trace(state, system.id)
+        assert result is not None
+        assert result["system_id"] == system.id
+        assert result["player_name"] == "TrafficShip"
+        assert result["bodies_cleared"] == len(system.bodies)
+        assert result["scanner_level"] == 4
+        assert result["fuel"] == 55
+
+        traces = get_traffic_traces(system.id)
+        assert any(t.id == result["id"] for t in traces)
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_unknown_system_zero_cleared(self) -> None:
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        result = record_traffic_trace(state, "unknown-system")
+        assert result is not None
+        assert result["bodies_cleared"] == 0
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_deduplicates_within_window(self) -> None:
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        first = record_traffic_trace(state, system.id)
+        assert first is not None
+        # Immediately re-recording within the 5-second window must be skipped.
+        second = record_traffic_trace(state, system.id)
+        assert second is None
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_after_window_records_new(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        stale = TrafficTrace(
+            id="trace-stale",
+            game_id=state.id,
+            player_name=state.ship.name,
+            system_id=system.id,
+            timestamp=(datetime.now(UTC) - timedelta(seconds=30)).isoformat(),
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        )
+        save_traffic_trace(stale)
+        result = record_traffic_trace(state, system.id)
+        assert result is not None
+        assert result["id"] != "trace-stale"
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_ignores_unparseable_latest_timestamp(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        stale = TrafficTrace(
+            id="trace-bad-ts",
+            game_id=state.id,
+            player_name=state.ship.name,
+            system_id=system.id,
+            timestamp="not-a-timestamp",
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        )
+        save_traffic_trace(stale)
+        result = record_traffic_trace(state, system.id)
+        assert result is not None
+        GAME_STORE.pop(state.id, None)
+
+    def test_record_traffic_trace_ignores_future_dated_latest_timestamp(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        future = TrafficTrace(
+            id="trace-future",
+            game_id=state.id,
+            player_name=state.ship.name,
+            system_id=system.id,
+            timestamp=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        )
+        save_traffic_trace(future)
+        result = record_traffic_trace(state, system.id)
+        assert result is not None
+        assert result["id"] != "trace-future"
+        GAME_STORE.pop(state.id, None)
+
+    def test_get_system_traffic_pagination(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        for i in range(15):
+            save_traffic_trace(TrafficTrace(
+                id=f"trace-pg-{i}",
+                game_id=f"game-{i}",
+                player_name="TrafficShip",
+                system_id=system.id,
+                timestamp=(datetime.now(UTC) + timedelta(seconds=i)).isoformat(),
+                bodies_cleared=i,
+                scanner_level=1,
+                fuel=10,
+            ))
+        result = get_system_traffic(system.id, page=1, per_page=10)
+        assert result["total_traces"] == 15
+        assert result["page"] == 1
+        assert result["per_page"] == 10
+        assert len(result["traffic"]) == 10
+        assert result["total_pages"] == 2
+        GAME_STORE.pop(state.id, None)
+
+    def test_get_system_traffic_page_beyond_total_clamps(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        state = new_game(42, "TrafficShip", shared_universe=True)
+        GAME_STORE[state.id] = state
+        system = state.get_current_system()
+        for i in range(5):
+            save_traffic_trace(TrafficTrace(
+                id=f"trace-clamp-{i}",
+                game_id=f"game-{i}",
+                player_name="TrafficShip",
+                system_id=system.id,
+                timestamp=(datetime.now(UTC) + timedelta(seconds=i)).isoformat(),
+                bodies_cleared=i,
+                scanner_level=1,
+                fuel=10,
+            ))
+        result = get_system_traffic(system.id, page=10, per_page=10)
+        assert result["page"] == 1
+        assert len(result["traffic"]) == 5
+        GAME_STORE.pop(state.id, None)
+
+    def test_get_system_traffic_empty(self) -> None:
+        result = get_system_traffic("nonexistent-system-id-xyz")
+        assert result["traffic"] == []
+        assert result["total_traces"] == 0
+        assert result["total_pages"] == 0
+
+    def test_get_system_traffic_empty_clamps_page(self) -> None:
+        result = get_system_traffic("nonexistent-system-id-xyz", page=10, per_page=10)
+        assert result["traffic"] == []
+        assert result["total_traces"] == 0
+        assert result["total_pages"] == 0
+        assert result["page"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2678,6 +3109,41 @@ class TestGhostRipplePublicViews:
         assert len(view["source_player_name"]) == 100
         assert len(view["discovery_name"]) == 500
 
+    def test_public_traffic_view_removes_game_id(self) -> None:
+        trace = TrafficTrace(
+            id="trace-pv-1",
+            game_id="other-player-game",
+            player_name="Pilot",
+            system_id="sys-1",
+            timestamp="2025-01-01T00:00:00Z",
+            bodies_cleared=3,
+            scanner_level=2,
+            fuel=40,
+        )
+        d = trace.to_dict()
+        view = _public_traffic_view(d)
+        assert "game_id" not in view
+        assert view["id"] == "trace-pv-1"
+        assert view["system_id"] == "sys-1"
+        assert view["bodies_cleared"] == 3
+        assert view["scanner_level"] == 2
+        assert view["fuel"] == 40
+        assert "game_id" in d
+
+    def test_public_traffic_view_truncates_player_name(self) -> None:
+        trace = TrafficTrace(
+            id="trace-pv-2",
+            game_id="g",
+            player_name="x" * 200,
+            system_id="s",
+            timestamp="t",
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=0,
+        )
+        view = _public_traffic_view(trace.to_dict())
+        assert len(view["player_name"]) == 100
+
     def test_api_system_ghosts_does_not_leak_game_id(self) -> None:
         resp = client.post("/api/game/new", json={"shared_universe": True})
         assert resp.status_code == 200
@@ -2764,6 +3230,115 @@ class TestMultiplayerAPI:
         )
         assert resp.status_code == 404
 
+    def test_api_leave_ghost_replaces_prior_note(self) -> None:
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        first = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "First note"},
+        )
+        assert first.status_code == 200
+        first_id = first.json()["ghost"]["id"]
+
+        second = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Second note"},
+        )
+        assert second.status_code == 200
+        assert second.json()["ghost"]["id"] != first_id
+
+        data = client.get(f"/api/game/{game_id}/system/{sys_id}/ghosts").json()
+        assert data["total_ghosts"] == 1
+        assert data["ghosts"][0]["message"] == "Second note"
+
+    def test_api_leave_ghost_in_reply_to(self) -> None:
+        resp_a = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp_a.status_code == 200
+        game_a = resp_a.json()["game_id"]
+        sys_a = resp_a.json()["state"]["ship"]["current_system_id"]
+
+        parent = client.post(
+            f"/api/game/{game_a}/leave-ghost",
+            json={"message": "Parent note"},
+        ).json()["ghost"]
+
+        resp_b = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp_b.status_code == 200
+        game_b = resp_b.json()["game_id"]
+        sys_b = resp_b.json()["state"]["ship"]["current_system_id"]
+
+        assert sys_b == sys_a
+
+        reply = client.post(
+            f"/api/game/{game_b}/leave-ghost",
+            json={"message": "Reply note", "in_reply_to": parent["id"]},
+        )
+        assert reply.status_code == 200
+        assert reply.json()["ghost"]["in_reply_to"] == parent["id"]
+
+    def test_api_leave_ghost_self_reply_rejected(self) -> None:
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        parent = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Parent note"},
+        )
+        assert parent.status_code == 200
+        parent_id = parent.json()["ghost"]["id"]
+
+        reply = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Reply note", "in_reply_to": parent_id},
+        )
+        assert reply.status_code == 400
+        assert reply.json()["detail"] == "Referenced note not found in this system"
+
+        data = client.get(f"/api/game/{game_id}/system/{sys_id}/ghosts").json()
+        assert data["total_ghosts"] == 1
+        assert data["ghosts"][0]["id"] == parent_id
+        assert data["ghosts"][0]["message"] == "Parent note"
+
+    def test_api_leave_ghost_in_reply_to_nonexistent(self) -> None:
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+
+        reply = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Reply note", "in_reply_to": "does-not-exist"},
+        )
+        assert reply.status_code == 400
+        assert reply.json()["detail"] == "Referenced note not found in this system"
+
+    def test_api_leave_ghost_in_reply_to_different_system(self) -> None:
+        from backend.multiplayer.database import save_ghost_signature
+
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+
+        # A note in some other system than the player's current system.
+        save_ghost_signature(GhostSignature(
+            id="ghost-other-system",
+            game_id="some-other-game",
+            player_name="OtherPilot",
+            system_id="some-other-system",
+            timestamp=datetime.now(UTC).isoformat(),
+        ))
+
+        reply = client.post(
+            f"/api/game/{game_id}/leave-ghost",
+            json={"message": "Reply note", "in_reply_to": "ghost-other-system"},
+        )
+        assert reply.status_code == 400
+        assert reply.json()["detail"] == "Referenced note not found in this system"
+
     def test_api_system_ghosts(self) -> None:
         resp = client.post("/api/game/new", json={"shared_universe": True})
         assert resp.status_code == 200
@@ -2787,12 +3362,17 @@ class TestMultiplayerAPI:
         assert resp.status_code == 404
 
     def test_api_system_ghosts_pagination_default(self) -> None:
-        resp = client.post("/api/game/new", json={"shared_universe": True})
-        assert resp.status_code == 200
-        game_id = resp.json()["game_id"]
-        sys_id = resp.json()["state"]["ship"]["current_system_id"]
-
+        # One active note per player per system: each distinct game can leave
+        # exactly one note, so build 15 notes from 15 distinct games to
+        # genuinely exercise pagination across different players.
+        sys_id = None
+        game_id = None
         for i in range(15):
+            resp = client.post("/api/game/new", json={"shared_universe": True})
+            assert resp.status_code == 200
+            game_id = resp.json()["game_id"]
+            if sys_id is None:
+                sys_id = resp.json()["state"]["ship"]["current_system_id"]
             client.post(
                 f"/api/game/{game_id}/leave-ghost",
                 json={"message": f"Pagination ghost {i}"},
@@ -2809,12 +3389,16 @@ class TestMultiplayerAPI:
         assert len(data["ghosts"]) == 10
 
     def test_api_system_ghosts_pagination_explicit(self) -> None:
-        resp = client.post("/api/game/new", json={"shared_universe": True})
-        assert resp.status_code == 200
-        game_id = resp.json()["game_id"]
-        sys_id = resp.json()["state"]["ship"]["current_system_id"]
-
+        # See test_api_system_ghosts_pagination_default: build notes from
+        # distinct games because each player has at most one note per system.
+        sys_id = None
+        game_id = None
         for i in range(15):
+            resp = client.post("/api/game/new", json={"shared_universe": True})
+            assert resp.status_code == 200
+            game_id = resp.json()["game_id"]
+            if sys_id is None:
+                sys_id = resp.json()["state"]["ship"]["current_system_id"]
             client.post(
                 f"/api/game/{game_id}/leave-ghost",
                 json={"message": f"Explicit pag ghost {i}"},
@@ -2898,12 +3482,15 @@ class TestMultiplayerAPI:
         assert data["total_pages"] == 0
 
     def test_api_system_ghosts_total_ghosts_and_pages(self) -> None:
-        resp = client.post("/api/game/new", json={"shared_universe": True})
-        assert resp.status_code == 200
-        game_id = resp.json()["game_id"]
-        sys_id = resp.json()["state"]["ship"]["current_system_id"]
-
+        # Build 7 notes from 7 distinct games (one note per player per system).
+        sys_id = None
+        game_id = None
         for i in range(7):
+            resp = client.post("/api/game/new", json={"shared_universe": True})
+            assert resp.status_code == 200
+            game_id = resp.json()["game_id"]
+            if sys_id is None:
+                sys_id = resp.json()["state"]["ship"]["current_system_id"]
             client.post(
                 f"/api/game/{game_id}/leave-ghost",
                 json={"message": f"Total ghost {i}"},
@@ -2915,6 +3502,126 @@ class TestMultiplayerAPI:
         assert data["total_ghosts"] >= 7
         assert data["total_pages"] == 3
         assert len(data["ghosts"]) == 3
+
+    def test_api_system_traffic(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        save_traffic_trace(TrafficTrace(
+            id="trace-api-1",
+            game_id="other-game",
+            player_name="OtherPilot",
+            system_id=sys_id,
+            timestamp=datetime.now(UTC).isoformat(),
+            bodies_cleared=2,
+            scanner_level=3,
+            fuel=30,
+        ))
+
+        resp = client.get(f"/api/game/{game_id}/system/{sys_id}/traffic")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "traffic" in data
+        assert len(data["traffic"]) >= 1
+        assert data["total_traces"] >= 1
+        assert "game_id" not in data["traffic"][0]
+
+    def test_api_system_traffic_game_not_found(self) -> None:
+        resp = client.get("/api/game/nonexistent/system/sys-1/traffic")
+        assert resp.status_code == 404
+
+    def test_api_system_traffic_pagination(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        for i in range(15):
+            save_traffic_trace(TrafficTrace(
+                id=f"trace-api-pg-{i}",
+                game_id=f"game-{i}",
+                player_name="Pilot",
+                system_id=sys_id,
+                timestamp=(datetime.now(UTC) + timedelta(seconds=i)).isoformat(),
+                bodies_cleared=i,
+                scanner_level=1,
+                fuel=10,
+            ))
+
+        resp = client.get(f"/api/game/{game_id}/system/{sys_id}/traffic?per_page=5")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total_traces"] >= 15
+        assert data["per_page"] == 5
+        assert len(data["traffic"]) == 5
+
+    def test_api_system_traffic_page_out_of_range(self) -> None:
+        from backend.multiplayer.database import save_traffic_trace
+
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        save_traffic_trace(TrafficTrace(
+            id="trace-api-oor",
+            game_id="other-game",
+            player_name="OtherPilot",
+            system_id=sys_id,
+            timestamp=datetime.now(UTC).isoformat(),
+            bodies_cleared=0,
+            scanner_level=1,
+            fuel=10,
+        ))
+
+        resp = client.get(f"/api/game/{game_id}/system/{sys_id}/traffic?page=100")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Page out of range"
+
+    def test_api_system_traffic_page_clamped(self) -> None:
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        resp = client.get(f"/api/game/{game_id}/system/{sys_id}/traffic?page=0&per_page=0")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["page"] == 1
+        assert data["per_page"] == 1
+        assert data["total_traces"] == 0
+        assert data["total_pages"] == 0
+
+    def test_api_jump_records_traffic_not_ghost(self) -> None:
+        from backend.multiplayer.database import (
+            get_ghost_signatures,
+            get_traffic_traces,
+        )
+
+        resp = client.post("/api/game/new", json={"shared_universe": True})
+        assert resp.status_code == 200
+        game_id = resp.json()["game_id"]
+        sys_id = resp.json()["state"]["ship"]["current_system_id"]
+
+        nearby = client.get(f"/api/game/{game_id}/nearby").json()
+        reachable = [n for n in nearby["nearby"] if n["reachable"]]
+        assert reachable, "expected at least one reachable system"
+        target_id = reachable[0]["id"]
+
+        resp = client.post(f"/api/game/{game_id}/jump/{target_id}")
+        assert resp.status_code == 200
+
+        traces = get_traffic_traces(sys_id)
+        assert any(t.game_id == game_id and t.system_id == sys_id for t in traces)
+
+        ghosts = get_ghost_signatures(sys_id)
+        assert all(g.game_id != game_id for g in ghosts)
 
     def test_api_crossroads_items(self) -> None:
         resp = client.post("/api/game/new", json={"shared_universe": True})
@@ -3621,7 +4328,10 @@ class TestMultiplayerAPI:
         ghost_count_after = len(client.get(
             f"/api/game/{game_id}/system/{sys_id}/ghosts"
         ).json()["ghosts"])
-        assert ghost_count_after == ghost_count_before + num_threads
+        # One active note per player per system: the five concurrent posts
+        # from the same game are serialized by the per-game lock and each
+        # replaces the prior note, so exactly one note remains.
+        assert ghost_count_after == ghost_count_before + 1
 
     def test_get_lock_time_sweep_triggers(self) -> None:
         """A time-triggered sweep runs without deadlock when the interval elapses."""
