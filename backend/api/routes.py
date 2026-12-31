@@ -84,11 +84,13 @@ from backend.missions import (
     get_available_standard_missions,
     get_missions_summary,
     get_primary_faction_id,
+    mission_epoch,
+    mission_seed,
 )
 from backend.models.faction import get_faction
 from backend.models.game_state import GameState, count_collected_lore_fragments
 from backend.multiplayer.ripples import create_ripple
-from backend.utils import deterministic_hash, seeded_random
+from backend.utils import seeded_random
 from backend.version import HOWTOPLAY_PATH, resolve_commit_sha
 
 logger = logging.getLogger(__name__)
@@ -111,6 +113,10 @@ _last_sweep: float = 0.0
 _new_game_rate_lock: Lock = Lock()
 _new_game_rate_entries: dict[str, list[float]] = {}
 _MAX_RATE_LIMIT_IPS = 4096
+
+NO_AVAILABLE_MISSIONS_DETAIL = (
+    "No available missions - all missions have been completed or are already accepted"
+)
 
 
 def _client_ip(request: Request) -> str:
@@ -1774,11 +1780,33 @@ def api_faction_detail(
 def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None = Header(default=None)) -> dict:
     """Accept a faction mission to earn reputation with that faction.
 
-    Uses the tiered mission system. Costs and rewards scale with the
-    player's reputation — higher reputation unlocks higher-tier missions
-    with better payouts. The mission is accepted here; rewards are only
-    applied later when the mission is completed via the mission-complete
-    endpoint.
+    This endpoint is a convenience alias for the standard mission board:
+    it accepts one of the standard missions offered by the faction's board
+    at the current system. The ``faction_id`` MUST be the current system's
+    dominant faction — the same faction advertised as ``faction_id`` by
+    ``GET /api/game/{game_id}/missions``. A different known faction id is
+    rejected with HTTP 400 ``Mission faction is not present in this
+    system``, so the mission returned here always aligns with the mission
+    board returned by ``GET /api/game/{game_id}/missions``. The pick is
+    deterministic for a given board state — the same board (same game
+    seed, current system, faction, and coarse board-refresh epoch) always
+    yields the same first choice. The endpoint is idempotent for a
+    repeated accept of the picked mission: calling it again for the same
+    board returns the already-accepted mission (with a 200 response)
+    instead of accepting a second mission, so no duplicate entry is added
+    and nothing is deducted again. This idempotency holds only for a
+    given board state: a reputation tier unlock or a mission-epoch
+    rollover (the board-refresh epoch is ``systems_visited // 3``)
+    regenerates the board with new mission ids, so a subsequent call
+    accepts a fresh mission rather than replaying the already-accepted
+    one. Completed missions are never returned.
+    Clients that want to accept a specific mission should instead use
+    ``POST /api/game/{game_id}/missions/{mission_id}/accept``.
+
+    Costs and rewards scale with the player's reputation — higher
+    reputation unlocks higher-tier missions with better payouts. The
+    mission is accepted here; rewards are only applied later when the
+    mission is completed via the mission-complete endpoint.
 
     :param game_id: The unique identifier of the game.
     :type game_id: str
@@ -1790,7 +1818,8 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
         and ``ship`` status.
     :rtype: dict
     :raises HTTPException: 404 if the game or faction is not found; 400 if
-        the mission cannot be accepted.
+        the mission cannot be accepted or if ``faction_id`` is not the
+        current system's dominant faction.
     """
     _ensure_game_exists(game_id)
     with _locked(game_id):
@@ -1808,26 +1837,68 @@ def api_faction_mission(game_id: str, faction_id: str, x_game_token: str | None 
         if not current_system.has_trading_station:
             raise HTTPException(status_code=400, detail="No trading station in this system")
 
+        primary_faction_id = get_primary_faction_id(state, current_system)
+        if faction_id != primary_faction_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Mission faction is not present in this system",
+            )
+
         missions = generate_missions(state, current_system, faction_id)
         if not missions:
+            # Defensive guard: only reached if mission generation produced no
+            # mission objects at all. Given the endpoint's earlier preconditions
+            # (faction exists, current star system exists, trading station
+            # exists, and faction_id equals the system's dominant faction),
+            # generate_missions is expected to always return at least the daily
+            # mission, so this branch is practically unreachable without
+            # patching and exists only as a safeguard.
             raise HTTPException(status_code=400, detail="No missions available from this faction")
 
-        standard_missions = [m for m in missions if m.objective_type != "daily"]
-        if not standard_missions:
-            raise HTTPException(status_code=400, detail="No missions available from this faction")
+        available = get_available_standard_missions(state, missions)
+        if not available:
+            # Reachable 400 path: get_available_standard_missions returns an
+            # empty list whenever every generated standard mission has already
+            # been completed or accepted (the generated pool still contains the
+            # daily mission, so ``missions`` is non-empty while ``available`` is
+            # empty).
+            raise HTTPException(status_code=400, detail=NO_AVAILABLE_MISSIONS_DETAIL)
 
         rng = seeded_random(
-            deterministic_hash(state.seed, faction_id, str(len(state.log_entries))),
+            mission_seed(state.seed, current_system.id, faction_id, mission_epoch(state)),
             "faction_mission",
         )
-        # Filter out already completed or accepted missions
+
+        # Draw over the *full* standard board, sorted by mission id, rather than
+        # over the shrinking ``available`` list. The sorted board is a function of
+        # the game seed, system, faction and epoch alone, so for a given board
+        # state the seeded rng always draws the same first choice — the draw is
+        # independent of which missions have already been accepted/completed.
+        standard_board = sorted(
+            (m for m in missions if m.objective_type != "daily"),
+            key=lambda m: m.id,
+        )
+        drawn = rng.choice(standard_board)
+
         completed_ids = {c.get("mission_id") for c in state.completed_missions}
-        available = [m for m in standard_missions if m.id not in completed_ids and m.id not in state.accepted_missions]
-        
-        if not available:
-            raise HTTPException(status_code=400, detail="No available missions - all missions have been completed or are already accepted")
-        
-        mission = rng.choice(available)
+        if drawn.id in completed_ids:
+            # A completed mission can never be re-accepted or returned; fall back
+            # to drawing from the remaining unspent missions. This check is
+            # evaluated before the accepted-mission check so that a mission
+            # present in *both* lists (legacy/corrupt save data) is never
+            # returned as accepted.
+            mission = rng.choice(available)
+        elif drawn.id in state.accepted_missions:
+            # Idempotent re-accept: the deterministic first choice is already on
+            # the player's accepted list, so return it as-is without inserting a
+            # duplicate entry, logging, re-validating resources or saving.
+            return {
+                "result": f"Mission '{drawn.title}' is already accepted.",
+                "mission": drawn.to_dict(),
+                "ship": state.ship.to_dict(),
+            }
+        else:
+            mission = drawn
 
         if state.ship.fuel < mission.fuel_cost:
             raise HTTPException(

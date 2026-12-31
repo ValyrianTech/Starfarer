@@ -21,6 +21,7 @@ from backend.game.manager import (
 from backend.game.trading import perform_bulk_sell, perform_trade
 from backend.generation.events import EVENT_TEMPLATES, _create_event, resolve_event
 from backend.main import app
+from backend.api.routes import NO_AVAILABLE_MISSIONS_DETAIL
 from backend.models.faction import (
     FACTION_DEFINITIONS,
     Faction,
@@ -331,11 +332,11 @@ class TestFactionAPI:
         GAME_STORE[game_id] = state
         game_save(state)
 
-        resp = client.post(f"/api/game/{game_id}/faction/void_traders/mission")
+        resp = client.post(f"/api/game/{game_id}/faction/stellar_cartographers/mission")
         assert resp.status_code == 200
         data = resp.json()
         assert data["mission"]["id"] in state.accepted_missions
-        assert state.get_faction_reputation("void_traders") == 0
+        assert state.get_faction_reputation("stellar_cartographers") == 0
 
     def test_faction_mission_accept_then_complete_flow(self) -> None:
         resp = client.post(
@@ -353,10 +354,10 @@ class TestFactionAPI:
         GAME_STORE[game_id] = state
         game_save(state)
 
-        rep_before = state.get_faction_reputation("void_traders")
+        rep_before = state.get_faction_reputation("stellar_cartographers")
         credits_before = state.ship.credits
 
-        resp = client.post(f"/api/game/{game_id}/faction/void_traders/mission")
+        resp = client.post(f"/api/game/{game_id}/faction/stellar_cartographers/mission")
         assert resp.status_code == 200
         data = resp.json()
         mission_id = data["mission"]["id"]
@@ -366,7 +367,7 @@ class TestFactionAPI:
         state = GAME_STORE.get(game_id)
         assert state is not None
         assert mission_id in state.accepted_missions
-        assert state.get_faction_reputation("void_traders") == rep_before
+        assert state.get_faction_reputation("stellar_cartographers") == rep_before
 
         resp = client.post(
             f"/api/game/{game_id}/missions/{mission_id}/complete",
@@ -380,8 +381,44 @@ class TestFactionAPI:
         assert any(
             c.get("mission_id") == mission_id for c in state.completed_missions
         )
-        assert state.get_faction_reputation("void_traders") > rep_before
+        assert state.get_faction_reputation("stellar_cartographers") > rep_before
         assert state.ship.credits == credits_before - credit_cost + credit_reward
+
+    def test_faction_mission_non_dominant_faction_rejected(self) -> None:
+        resp = client.post(
+            "/api/game/new",
+            json={"seed": 42, "game_id": "faction-mission-nondominant"},
+        )
+        game_id = resp.json()["game_id"]
+        state = GAME_STORE.get(game_id)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[game_id] = state
+        game_save(state)
+
+        resp = client.get(f"/api/game/{game_id}/missions")
+        assert resp.status_code == 200
+        missions_data = resp.json()
+        dominant_faction_id = missions_data["faction_id"]
+        listing_mission_ids = {m["id"] for m in missions_data["missions"]}
+        assert len(listing_mission_ids) > 0
+
+        other_faction_id = next(
+            fid for fid in FACTION_DEFINITIONS if fid != dominant_faction_id
+        )
+
+        resp = client.post(f"/api/game/{game_id}/faction/{other_faction_id}/mission")
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Mission faction is not present in this system"
+
+        resp = client.post(f"/api/game/{game_id}/faction/{dominant_faction_id}/mission")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["mission"]["id"] in listing_mission_ids
 
     def test_full_state_response_includes_factions(self) -> None:
         resp = client.post("/api/game/new", json={"seed": 42})
@@ -890,6 +927,10 @@ class TestFactionAPI:
         assert data["daily_mission"] is None
 
     def test_faction_mission_no_missions_available(self) -> None:
+        # Exercises the defensive ``if not missions:`` guard by monkeypatching
+        # generate_missions to return an empty list; that branch is otherwise
+        # unreachable because mission generation always yields at least the
+        # daily mission.
         resp = client.post("/api/game/new", json={"seed": 42})
         game_id = resp.json()["game_id"]
         state = GAME_STORE.get(game_id)
@@ -1095,7 +1136,7 @@ class TestFactionAPI:
             )
 
         assert resp.status_code == 400
-        assert "No missions available" in resp.json()["detail"]
+        assert "No available missions" in resp.json()["detail"]
         assert current_system.id not in state.daily_missions_used
 
     def test_faction_mission_standard_only(self) -> None:
@@ -1472,7 +1513,14 @@ class TestFactionAPI:
         data = resp.json()
         assert data["mission"]["id"] == "mission_b_001"
 
-    def test_faction_mission_accepted_chooses_remaining(self) -> None:
+    def test_faction_mission_accepted_returns_already_accepted(self) -> None:
+        """Repeating accept for the deterministic first pick returns it idempotently.
+
+        The pick is deterministic for a given board state. When the deterministic
+        pick is already in ``accepted_missions`` the endpoint returns that mission
+        again (HTTP 200) instead of silently moving on to a different mission —
+        this is what makes the endpoint idempotent for a repeated accept.
+        """
         from backend.missions import FactionMission
 
         resp = client.post(
@@ -1532,7 +1580,12 @@ class TestFactionAPI:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["mission"]["id"] == "mission_b_002"
+        # The seeded draw over the sorted board picks mission_a_002, which is
+        # already accepted, so it is returned again (idempotent re-accept).
+        assert data["mission"]["id"] == "mission_a_002"
+        assert "already accepted" in data["result"]
+        # No extra accepted entry was created.
+        assert list(state.accepted_missions.keys()) == ["mission_a_002"]
 
     def test_api_accept_mission_already_accepted(self) -> None:
         resp = client.post(
@@ -1849,6 +1902,68 @@ class TestFactionAPI:
         )
         assert resp.status_code == 400
         assert "Not enough credits" in resp.json()["detail"]
+
+
+class TestFactionMissionDeterminism:
+    @staticmethod
+    def _setup_game(seed: int, game_id: str) -> str:
+        resp = client.post("/api/game/new", json={"seed": seed, "game_id": game_id})
+        assert resp.status_code == 200
+        gid = resp.json()["game_id"]
+        state = GAME_STORE.get(gid)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[gid] = state
+        game_save(state)
+        return gid
+
+    def test_faction_mission_deterministic_across_games(self) -> None:
+        game_a = self._setup_game(42, "deterministic-a")
+        game_b = self._setup_game(42, "deterministic-b")
+
+        resp_a = client.post(f"/api/game/{game_a}/faction/stellar_cartographers/mission")
+        resp_b = client.post(f"/api/game/{game_b}/faction/stellar_cartographers/mission")
+
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        assert resp_a.json()["mission"]["id"] == resp_b.json()["mission"]["id"]
+
+    def test_faction_mission_ignores_log_entries(self) -> None:
+        game_a = self._setup_game(42, "log-independent-a")
+        game_b = self._setup_game(42, "log-independent-b")
+
+        state_b = GAME_STORE.get(game_b)
+        assert state_b is not None
+        for i in range(10):
+            state_b.add_log("faction", f"extra log entry {i}", category="system", title="Extra")
+        GAME_STORE[game_b] = state_b
+        game_save(state_b)
+
+        resp_a = client.post(f"/api/game/{game_a}/faction/stellar_cartographers/mission")
+        resp_b = client.post(f"/api/game/{game_b}/faction/stellar_cartographers/mission")
+
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        assert resp_a.json()["mission"]["id"] == resp_b.json()["mission"]["id"]
+
+    def test_faction_mission_board_alignment(self) -> None:
+        game_id = self._setup_game(42, "board-alignment")
+
+        resp = client.get(f"/api/game/{game_id}/missions")
+        assert resp.status_code == 200
+        missions_data = resp.json()
+        faction_id = missions_data["faction_id"]
+        board_ids = [m["id"] for m in missions_data["missions"]]
+        assert len(board_ids) > 0
+
+        resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
+        assert resp.status_code == 200
+        accepted_id = resp.json()["mission"]["id"]
+        assert accepted_id in board_ids
 
 
 class TestTradingFactionIntegration:
@@ -3047,6 +3162,184 @@ class TestMissionSummary:
         assert summary["tiers"] == [], "tiers should be empty when no standard missions"
 
 
+class TestFactionMissionIdempotency:
+    """The faction mission accept endpoint is idempotent for a repeated accept.
+
+    The selection is deterministic for a given board state (game seed, current
+    system, faction, board-refresh epoch). Repeating the call therefore draws the
+    same mission; if it is already accepted the endpoint returns it again with a
+    200 instead of accepting a second, different mission.
+    """
+
+    def _make_game(self, game_id: str) -> tuple[str, str, dict]:
+        resp = client.post("/api/game/new", json={"seed": 42, "game_id": game_id})
+        assert resp.status_code == 200
+        data = resp.json()
+        gid = data["game_id"]
+        token = data["token"]
+        headers = {"X-Game-Token": token}
+        state = GAME_STORE.get(gid)
+        assert state is not None
+        state.ship.fuel = 100
+        state.ship.credits = 500
+        current_system = state.get_current_system()
+        assert current_system is not None
+        current_system.has_trading_station = True
+        GAME_STORE[gid] = state
+        game_save(state)
+        return gid, headers, state
+
+    def test_repeated_accept_is_idempotent(self) -> None:
+        gid, headers, state = self._make_game("faction-mission-idempotent")
+
+        first = client.post(
+            f"/api/game/{gid}/faction/stellar_cartographers/mission",
+            headers=headers,
+        )
+        assert first.status_code == 200
+        first_id = first.json()["mission"]["id"]
+
+        second = client.post(
+            f"/api/game/{gid}/faction/stellar_cartographers/mission",
+            headers=headers,
+        )
+        assert second.status_code == 200
+        assert second.json()["mission"]["id"] == first_id
+
+        # Only one mission was accepted; no duplicate entry, nothing deducted.
+        assert list(state.accepted_missions.keys()) == [first_id]
+        assert state.ship.fuel == 100
+        assert state.ship.credits == 500
+
+    def test_third_accept_still_returns_same_mission(self) -> None:
+        gid, headers, state = self._make_game("faction-mission-third-accept")
+
+        ids = []
+        for _ in range(3):
+            resp = client.post(
+                f"/api/game/{gid}/faction/stellar_cartographers/mission",
+                headers=headers,
+            )
+            assert resp.status_code == 200
+            ids.append(resp.json()["mission"]["id"])
+
+        assert len(set(ids)) == 1
+        assert list(state.accepted_missions.keys()) == [ids[0]]
+
+    def test_completed_pick_still_skips_to_available_mission(self) -> None:
+        """A completed mission is never returned; a remaining mission is accepted."""
+        gid, headers, state = self._make_game("faction-mission-completed-skip")
+
+        listing = client.get(f"/api/game/{gid}/missions", headers=headers).json()
+        faction_id = listing["faction_id"]
+        first_id = listing["missions"][0]["id"]
+        state.completed_missions.append({
+            "mission_id": first_id,
+            "faction_id": faction_id,
+            "title": "Done",
+            "tier": 1,
+        })
+        GAME_STORE[gid] = state
+        game_save(state)
+
+        resp = client.post(
+            f"/api/game/{gid}/faction/{faction_id}/mission",
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["mission"]["id"] != first_id
+
+    def test_completed_precedence_over_accepted(self) -> None:
+        """A mission in both completed and accepted lists is never returned.
+
+        Legacy/corrupt save data can leave a mission id in ``accepted_missions``
+        and ``completed_missions`` simultaneously. The completed check must win:
+        the deterministic first pick falls back to a remaining available mission
+        instead of being returned as "already accepted".
+        """
+        from backend.missions import FactionMission
+
+        gid, headers, state = self._make_game(
+            "faction-mission-completed-precedence"
+        )
+
+        mission_a = FactionMission(
+            id="mission_comp_prec_a",
+            faction_id="stellar_cartographers",
+            tier=2,
+            title="Mission A",
+            description="First standard mission.",
+            objective_type="courier",
+            objective_target="Station Alpha",
+            fuel_cost=5,
+            credit_cost=20,
+            credit_reward=100,
+            reputation_reward=10,
+        )
+        mission_b = FactionMission(
+            id="mission_comp_prec_b",
+            faction_id="stellar_cartographers",
+            tier=2,
+            title="Mission B",
+            description="Second standard mission.",
+            objective_type="delivery",
+            objective_target="Outpost Beta",
+            fuel_cost=5,
+            credit_cost=20,
+            credit_reward=100,
+            reputation_reward=10,
+        )
+
+        state.accepted_missions["mission_comp_prec_a"] = {
+            "faction_id": "stellar_cartographers",
+        }
+        state.completed_missions.append({
+            "mission_id": "mission_comp_prec_a",
+            "faction_id": "stellar_cartographers",
+            "title": "test",
+            "tier": 1,
+        })
+        GAME_STORE[gid] = state
+        game_save(state)
+
+        mock_rng = MagicMock()
+        mock_rng.choice.side_effect = lambda lst: lst[0]
+
+        with patch(
+            "backend.api.routes.generate_missions",
+            return_value=[mission_a, mission_b],
+        ), patch("backend.utils.seeded_random", return_value=mock_rng):
+            resp = client.post(
+                f"/api/game/{gid}/faction/stellar_cartographers/mission",
+                headers=headers,
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        # The sorted board's first id (mission_comp_prec_a) is completed (and
+        # also accepted); it must never be returned. The endpoint falls back to
+        # the remaining available mission.
+        assert data["mission"]["id"] == "mission_comp_prec_b"
+        assert data["mission"]["id"] != "mission_comp_prec_a"
+
+    def test_all_accepted_still_returns_400(self) -> None:
+        gid, headers, state = self._make_game("faction-mission-all-accepted-idem")
+
+        listing = client.get(f"/api/game/{gid}/missions", headers=headers).json()
+        faction_id = listing["faction_id"]
+        for mission in listing["missions"]:
+            state.accepted_missions[mission["id"]] = {"faction_id": faction_id}
+        GAME_STORE[gid] = state
+        game_save(state)
+
+        resp = client.post(
+            f"/api/game/{gid}/faction/{faction_id}/mission",
+            headers=headers,
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == NO_AVAILABLE_MISSIONS_DETAIL
+
+
 class TestMissionSeedConsistency:
     """Regression tests for the mission-id stability guarantee.
 
@@ -3216,31 +3509,31 @@ class TestMissionSeedConsistency:
         assert listed_ids == expected_ids
 
     def test_mission_seed_stable_within_epoch(self) -> None:
-        from backend.missions import _mission_epoch, _mission_seed
+        from backend.missions import mission_epoch, mission_seed
 
         state = new_game(seed=42)
         state.systems_visited = 5  # epoch 1
-        assert _mission_epoch(state) == 1
-        a = _mission_seed(
-            state.seed, "sys_0000", "stellar_cartographers", _mission_epoch(state)
+        assert mission_epoch(state) == 1
+        a = mission_seed(
+            state.seed, "sys_0000", "stellar_cartographers", mission_epoch(state)
         )
-        b = _mission_seed(
-            state.seed, "sys_0000", "stellar_cartographers", _mission_epoch(state)
+        b = mission_seed(
+            state.seed, "sys_0000", "stellar_cartographers", mission_epoch(state)
         )
         assert a == b
 
     def test_mission_seed_differs_across_epochs(self) -> None:
-        from backend.missions import _mission_epoch, _mission_seed
+        from backend.missions import mission_epoch, mission_seed
 
         state = new_game(seed=42)
         state.systems_visited = 0  # epoch 0
-        epoch_0 = _mission_epoch(state)
-        seed_0 = _mission_seed(
+        epoch_0 = mission_epoch(state)
+        seed_0 = mission_seed(
             state.seed, "sys_0000", "stellar_cartographers", epoch_0
         )
         state.systems_visited = 3  # epoch 1
-        epoch_1 = _mission_epoch(state)
-        seed_1 = _mission_seed(
+        epoch_1 = mission_epoch(state)
+        seed_1 = mission_seed(
             state.seed, "sys_0000", "stellar_cartographers", epoch_1
         )
         assert epoch_0 != epoch_1
@@ -3296,7 +3589,7 @@ class TestMissionSeedConsistency:
         boundary must rotate the board so a fresh standard mission becomes
         available again.
         """
-        from backend.missions import _mission_epoch
+        from backend.missions import mission_epoch
 
         resp = client.post(
             "/api/game/new",
@@ -3318,7 +3611,7 @@ class TestMissionSeedConsistency:
         standard_ids = [m["id"] for m in listing["missions"]]
         assert standard_ids
 
-        epoch_before = _mission_epoch(state)
+        epoch_before = mission_epoch(state)
 
         # Exhaust the current board by marking every standard mission complete.
         state = GAME_STORE.get(game_id)
@@ -3335,9 +3628,7 @@ class TestMissionSeedConsistency:
 
         resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
         assert resp.status_code == 400, resp.json()
-        assert resp.json()["detail"] == (
-            "No available missions - all missions have been completed or are already accepted"
-        )
+        assert resp.json()["detail"] == NO_AVAILABLE_MISSIONS_DETAIL
 
         # Advance past the epoch boundary and refresh resources.
         state = GAME_STORE.get(game_id)
@@ -3347,7 +3638,7 @@ class TestMissionSeedConsistency:
         state.ship.credits = 500
         GAME_STORE[game_id] = state
         game_save(state)
-        assert _mission_epoch(state) != epoch_before
+        assert mission_epoch(state) != epoch_before
 
         resp = client.post(f"/api/game/{game_id}/faction/{faction_id}/mission")
         assert resp.status_code == 200, resp.json()
